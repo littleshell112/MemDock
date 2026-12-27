@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-27
+
+### Changed
+- **Local Web Workbench UI & UX redesign (`src/memdock/workbench/static/{index.html,styles.css,app.js}`)**:
+  - Replaced the generic admin palette with a warm editorial **Archival Ink & Warm Paper** design system (light warm stone paper + obsidian dark theme, themed selection/caret/scrollbars, `tabular-nums`, crisp `:focus-visible`, zero side-tab bars, and zero nested card shadows).
+  - Replaced the 8-box dashboard grid with a balanced 4-column hairline metric strip (`Spaces`, `Active To-Dos`, `Conclusions & Archive`, `People & Digests`) and an asymmetric Audit Radar + Spaces / Health & Locks layout.
+  - Added a `Ctrl/Cmd+K` Quick Command & Search Palette spanning spaces, memory cards, people, digests, and quick actions, plus `Ctrl/Cmd+S` save shortcuts in all editors.
+  - Elevated reading and daily workflow ergonomics: auto-select first item on entry (eliminating blank detail panes), `72ch` editorial reading measure, styled Markdown task checkboxes (`- [ ]` / `- [x]`), clean prose list snippets, resolved person names on `[[p_xxxx]]` wikilink chips, localized Chinese card status labels, deterministic monogram avatars in People, in-flight save-button guards on People/Digest/Settings forms, and preserved unsaved AI-permission drafts when switching Connect Wizard client tabs.
+- Refreshed live Web Workbench screenshots (`docs/assets/workbench-zh.png`, `docs/assets/workbench-en.png`), `README.md` / `README.zh-CN.md` alt text, `templates/config.example.toml` (`office-daily` / `[people]` / `[digest]` / `hub_clients`), and `pyproject.toml` PyPI keywords (`workbuddy`, `workbench`, `office`).
+
 ## [0.5.0] - 2026-12-27
 
 ### Added

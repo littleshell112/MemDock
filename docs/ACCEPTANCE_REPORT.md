@@ -157,3 +157,15 @@
 | **M2：单实例启动器、桌面快捷方式与零 CDN 离线前端** | `workbench.json` + `workbench.lock`（严格置于 `private/locks/`，POSIX `0o600`）、死 PID 陈旧状态恢复、`memdock ui` / `memdock workbench` / `memdock-ui` 入口、跨平台快捷方式（Windows `.vbs` 纯 ASCII `ChrW` + `pythonw.exe`、macOS `.command`、Linux `.desktop`）及 `memdock-workbench-shortcut` 覆写保护、零外链 CDN 中文优先 5 视图 SPA（含 `<private>` 默认折叠、零 Raw HTML 防 XSS） | **通过**：`tests/test_v18_workbench_launcher.py` |
 | **Wheel 静态资源与内置脚本打包校验** | `zipfile` 实检 `dist/memdock-0.5.0-py3-none-any.whl` 全部包含：`memdock/workbench/{__init__,server,launcher}.py`、`memdock/workbench/static/{__init__.py,index.html,styles.css,app.js}` 及 `memdock/bundled/{__init__,mem_write_gate,work_l0_guard}.py`（缺失列表为空） | **通过** |
 | **文档同步与 4 张架构图视觉验收** | 更新 `README.md`（仅顶部 `简体中文` 含 CJK，零相对链接）、`README.zh-CN.md`（零相对链接）、`docs/MANUAL.md`、`docs/INSTALL_FOR_AGENTS.md`、`SECURITY.md`（`0.5.x` 与工作台安全边界）、`CONTRIBUTING.md`、`AGENTS.md`、`CHANGELOG.md`、`pyproject.toml`、`src/memdock/__init__.py`；重新生成 `docs/assets/architecture-{light,dark}.png` 与 `architecture-zh-{light,dark}.png`（全部 `2400×1080`：dark `255,851` B / light `257,795` B / zh-dark `287,652` B / zh-light `289,495` B）并逐张视觉核验零遮挡、零裁切、深浅对比清晰 | **通过** |
+
+---
+
+## 10. `0.5.1` 本地 Web 工作台 UI/UX 重构验收记录
+
+- **日期**：2026-12-27
+- **版本**：`0.5.1`（运行期依赖保持仅 `mcp>=2.4.0,<3`；零新增第三方依赖、零外部 CDN）
+- **环境刷新**：`uv sync --dev` → `memdock==0.5.0` 升级至 `memdock==0.5.1`（退出码 `0`）
+- **CLI 版本校验**：`uv run memdock --version` → `memdock 0.5.1`（退出码 `0`）
+- **全量回归**：`uv run pytest -v` → **326 passed in 41.93s**（0 failed，0 warnings）
+- **构建产物**：`uv build` → 成功生成 `dist/memdock-0.5.1.tar.gz`（`2,198,785` 字节）与 `dist/memdock-0.5.1-py3-none-any.whl`（`284,270` 字节，共 `39` 条目，静态资源完整打包）
+- **实机视觉与静态门禁**：Playwright 实机验收桌面 `1360×840` 亮/暗双主题、中/英双语、5 个视图、`Ctrl+K` 快速命令面板及 `800×900` 窄屏响应式布局（0 console errors / 0 warnings）；Impeccable 静态设计检测 `[]`（0 告警）；刷新 `docs/assets/workbench-{zh,en}.png` 截图并同步 `README.md` / `README.zh-CN.md` / `CHANGELOG.md`。

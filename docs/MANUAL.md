@@ -1,6 +1,6 @@
-# MemDock 操作手册（V1.7 开源通用版）
+# MemDock 操作手册（V1.8 开源通用版）
 
-本手册说明 `MemDock` V1.7（包版本 `0.4.1`）的统一 CLI（`memdock`）、双存储模式（`external` / `in_repo`）、个人总控模式（`mode="hub"`）、外置人脉关系库（`people/`）、全局摘要层与“做梦”流程（`user/digest/`）、写入前密钥扫描护栏（`SECRET_DETECTED`）、私密判断与段落级隐私块防外泄护栏（`visibility` / `<private>`）、章节行号溯源与 `ToolAnnotations`、内置空间预设包（Space Presets）、多客户端接入适配器（`antigravity`、`codex`、`claude-desktop`、`claude-code`、`cursor`、`generic`）、多源/人脉增量导入（`legacy`、`markdown`、`obsidian`、`notion`、`json`、`memory-file`、`people-markdown`、`people-csv`），以及离线运维恢复命令（`overview` / `dream-audit` / `doctor` / `trash` / `backups` / `unlock` / `unfreeze`）。
+本手册说明 `MemDock` V1.8（包版本 `0.5.0`）的统一 CLI（`memdock`）、按需轻量本地 Web 工作台（`memdock ui` / `memdock-ui` / 桌面快捷方式）、双存储模式（`external` / `in_repo`）、个人总控模式（`mode="hub"`）、外置人脉关系库（`people/`）、全局摘要层与“做梦”流程（`user/digest/`）、写入前密钥扫描护栏（`SECRET_DETECTED`）、私密判断与段落级隐私块防外泄护栏（`visibility` / `<private>`）、章节行号溯源与 `ToolAnnotations`、内置空间预设包（含 `office-daily`）、多客户端接入适配器（一等适配 `workbuddy`、`antigravity`、`codex`，兼容 `claude-desktop`、`claude-code`、`cursor`、`generic`）、多源/人脉增量导入（`legacy`、`markdown`、`obsidian`、`notion`、`json`、`memory-file`、`people-markdown`、`people-csv`），以及离线运维恢复命令（`overview` / `dream-audit` / `doctor` / `trash` / `backups` / `unlock` / `unfreeze`）。
 
 > **核心安全边界**：
 > 1. 所有运行期状态（`private/locks/`、`private/backups/`、`private/trash/`）、外置人脉库（`people/`）与跨项目顶层用户区（`user/profile.md`、`user/digest/`、`user/catalog.md`）始终存放在外部 `<MEMORY_HOME>`（默认 `~/.memdock`），绝不写入项目 Git 仓。
@@ -37,7 +37,8 @@ uv run memdock bench --card-count 154 --repeats 40 --json
 | 子命令 | 用途 |
 | --- | --- |
 | `memdock --version` / `-V` | 输出当前 `memdock` 版本号（读取包元数据 `memdock.__version__`） |
-| `memdock init` | 60 秒零配置初始化工作区绑定（自动解析 Git 根目录、`space_id` 与工作区客户端标记；未检测到客户端时返回退出码 `3` 与 `needs_client`；默认 `--storage external --preset general --read-only false --write-policy ask_delete_only --people-access none --lang en`；支持 `--dry-run`、`--link-rules`、`--allow-ephemeral`、`--lang zh`） |
+| `memdock init` | 60 秒零配置初始化工作区绑定（自动解析 Git 根目录、`space_id` 与工作区客户端标记；传 `--office-default` 一键创建/复用默认个人办公空间 `office`；未检测到客户端时返回退出码 `3` 与 `needs_client`；默认 `--storage external --preset general --read-only false --write-policy ask_delete_only --people-access none --lang en`；支持 `--dry-run`、`--link-rules`、`--allow-ephemeral`、`--lang zh`） |
+| `memdock ui` / `memdock workbench` / `memdock-ui` | 启动按需轻量本地 Web 工作台（严格监听 `127.0.0.1:0`，无常驻进程，支持 `--no-browser`、`--no-auto-shutdown`、`--install-shortcut`、`--shortcut-dir`、`--json`） |
 | `memdock bind` | 兼容 V1.3 保守默认的工作区绑定（默认 `--client antigravity --read-only true --people-access none --lang en`，支持 `--lang zh`） |
 | `memdock hub` | 配置个人总控模式 `mode="hub"`（支持独立总控工作区 `--workspace`、既有项目只读双挂 `--attach`，以及无项目纯聊天全局配置片段 `--global-snippet`） |
 | `memdock curate` | 生成专用 `profile_curation` 画像整理工作区配置（不改 `config.toml`；若传入 `--read-only false` 但顶层或 `[profile]` 仍为只读，会输出 `[WARN]` 与 `NEXT` 提示；默认 `--lang en`，支持 `--lang zh`） |
@@ -106,7 +107,9 @@ client = "codex"
 
 ### 2.2 双闸只读保护与外部守卫契约
 
-- 顶层 `read_only` 与目标 `[[bindings]].read_only`（或 `[profile].read_only`、`[people].read_only`、`[digest].read_only`；`normal` 模式写 `people/` 另须 `people_access == "read_write"`）同时放行，且服务启动时满足写审批策略（`--write-policy` 或 `--host-approval-verified`）时，写入才会放行。
+- 顶层 `read_only` 与目标 `[[bindings]].read_only`（或 `[profile].read_only`、`[people].read_only`、`[digest].read_only`；`normal` 模式写 `people/` 另须 `people_access == "read_write"`）同时放行，且服务启动时满足写审批策略（`--write-policy` 或 `--host-approval-verified`）时，AI MCP 写入才会放行。
+- **人与 AI 权限分离（V1.8）**：上述 `read_only` 闸门仅约束 AI MCP 写路径；用户在按需本地 Web 工作台（`memdock ui`）中进行的直接编辑与删除显式传入 `bypass_ai_read_only=True` 与 `people_access="read_write"`，依然受 `SECRET_DETECTED` 密钥扫描、`FileLock`、`base_version` 乐观锁、`FROZEN` 哨兵、写前备份与软删回收站保护。
+- **配置变更锁与快照（`config.lock`）**：V1.8 起所有 `config.toml` 写入（`init` / `bind` / `hub` / `--office-default` / 工作台 `PUT /api/settings`）统一在 `private/locks/config.lock` 下串行执行并自动留存 `private/backups/config/<ts>_config.toml` 写前快照；CLI `memdock backups restore` 保持支持 `space`/`people`/`digest`，工作台 `POST /api/backups/restore` 与 `admin.restore_backup(..., target_kind="config")` 额外支持带写前备份与 `load_config()` 回滚校验的配置快照恢复。
 - 若配置可选外部守卫 `guard_command`（默认超时 10 秒），服务端调用 `--space-id <id> --space-root <path> --card <path> --action <create|update|delete>`。`delete` 动作会先将卡片移至 `private/trash/` 再调用守卫，因此自定义守卫应在开头显式放行 `if action == "delete": return 0`。
 
 ---
@@ -128,6 +131,7 @@ client = "codex"
 | 预设名 | 展开的 `allowed_extra_fields` | 适用场景与守卫说明 |
 | --- | --- | --- |
 | `general`（默认） | 无 | 通用轻量化个人知识库 |
+| `office-daily` | `topic`, `owner`, `review_due`, `source` | `memdock init --office-default` 默认预设，适合日常办公记录、会议结论与待跟进事项 |
 | `work-projects` | `project`, `scope_type`, `scope_id`, `project_id`, `owner`, `review_due`, `fact_status`, `evidence_status`, `authority`, `closed_at`, `closure_evidence`, `support_trigger`, `superseded_by` | 结构化工作项目记忆；默认不启用中文 L0 守卫，如需启用请显式加 `--with-l0-guard` |
 | `personal-life` | `category`, `person`, `event_date` | 高隐私个人计划、重要联系人与生活节点 |
 | `investing` | `ticker`, `thesis_status`, `horizon`, `risk_level` | 投研与投资逻辑跟踪，强调严格 `business_fact_as_of` 与防外泄 |
@@ -140,6 +144,7 @@ client = "codex"
 
 | `--client` | 生成文件 / 输出 | `.git/info/exclude` | `verify` / `doctor` 校验范围 |
 | --- | --- | --- | --- |
+| `workbuddy` | 一等适配（腾讯 WorkBuddy / CodeBuddy）：优先复用既有 `.codebuddy/mcp.json`，否则合并 `<ws>/.mcp.json`；生成 `<ws>/.codebuddy/rules/memdock.md`（独立 Hub 为 `memdock-hub.md`） | 排除对应 MCP JSON 与规则文件 | 校验对应 MCP JSON 服务名与参数一致性（含附加 Hub） |
 | `antigravity` | `<ws>/.agents/plugins/memory-hub-<slug>/`（含自包含复制的 `hooks/mem_write_gate.py`、`plugin.json`、`mcp_config.json`、`hooks.json`、`rules/AGENTS.md`） | 排除插件目录 | 校验全部插件文件、唯一服务名与钩子对齐参数 |
 | `codex` | 幂等合并 `<ws>/.codex/config.toml` 的 `[mcp_servers.<server_name>]`（保留其它既有服务），并生成 `<ws>/.codex/memdock-rules.md` | 排除 `.codex/config.toml` 与 `.codex/memdock-rules.md` | `tomllib` 解析校验 `[mcp_servers.<server_name>]` 与参数一致性 |
 | `claude-code` | 幂等合并 `<ws>/.mcp.json`，生成 `<ws>/.memdock-rules.md` | 排除 `.mcp.json` 与 `.memdock-rules.md` | 校验 `.mcp.json` 服务名与参数一致性 |
@@ -155,6 +160,18 @@ client = "codex"
 # 零配置自动检测绑定（推荐；自动识别 Git 根目录、space_id 与客户端标记）
 memdock init --dry-run --json
 memdock init --json
+
+# 默认个人办公空间（无需提前创建项目目录；绑定 ~/.memdock/workspaces/office，preset=office-daily，people_access=read_write）
+# 注意：--office-default 仅允许搭配 --memory-home、--lang、--json 使用
+memdock init --office-default --lang zh --json
+
+# WorkBuddy（腾讯）工作区模式
+uv run memdock init \
+  --workspace /path/to/office-workspace \
+  --space-id office-work \
+  --client workbuddy \
+  --preset office-daily \
+  --lang zh
 
 # Antigravity（团队仓 external 模式 + work-projects 预设）
 uv run memdock init \
@@ -183,7 +200,47 @@ uv run memdock curate \
 
 > **规则文件语言**：`memdock init` / `memdock bind` / `memdock hub` / `memdock curate` 生成的工作区规则文件默认使用英文（`--lang en`）；传 `--lang zh` 可输出中文规则。
 >
-> **非 Antigravity 宿主审批说明**：Codex CLI、Claude Code、Cursor、Claude Desktop 由宿主原生 MCP 工具确认机制 + MemDock 服务端的 `private/backups/` 写前快照、`private/trash/` 可恢复回收站与 `base_version` 乐观锁共同兜底。
+> **非 Antigravity 宿主审批说明**：WorkBuddy、Codex CLI、Claude Code、Cursor、Claude Desktop 由宿主原生 MCP 工具确认机制 + MemDock 服务端的 `private/backups/` 写前快照、`private/trash/` 可恢复回收站与 `base_version` 乐观锁共同兜底。
+>
+> **全局客户端接入片段（`office_rw` / `hub_ro`）**：MemDock 绝不会自动修改用户全局客户端配置文件。可在 `memdock ui` 的「设置与恢复」视图中一键复制针对 WorkBuddy（`~/.codebuddy/.mcp.json`）、Antigravity（`~/.gemini/antigravity/mcp_config.json`）、Codex（`~/.codex/config.toml`）、Claude Code、Claude Desktop 或 Generic 的配置片段，粘贴后重启客户端即可。
+
+---
+
+## 5.2 按需轻量本地 Web 工作台（`memdock ui` / `memdock-ui`）
+
+`memdock ui`（别名 `memdock workbench`、`memdock-ui`）在独立进程中启动纯标准库本地 Web 服务，**绝不挂载在 MCP `server.py` 中，关闭标签页后自动退出，平时零常驻内存占用**。
+
+### 常用启动与快捷方式命令
+
+```bash
+# 启动并自动打开浏览器（重复执行会安全复用既有实例并拉起新标签）
+memdock ui
+
+# 启动或复用，同时在桌面创建/更新一键快捷方式
+# Windows: MemDock 工作台.vbs（优先 pythonw.exe，纯 ASCII ChrW 编码兼容任意中文路径）
+# macOS:   MemDock 工作台.command（chmod 0755）
+# Linux:   memdock-workbench.desktop（chmod 0755）
+memdock ui --install-shortcut
+
+# 无浏览器启动 / 禁用自动退出 / 指定快捷方式目录 / JSON 输出（永不输出会话 Token）
+memdock ui --no-browser --no-auto-shutdown --shortcut-dir /path/to/dir --json
+```
+
+> **快捷方式覆写保护**：`create_desktop_shortcut()` 会拒绝覆盖任何不含 `memdock-workbench-shortcut` 标记的既有文件或符号链接。
+
+### 5 个办公视图
+
+1. **总览与体检（Overview & Health）**：空间 KPI、空 `<MEMORY_HOME>` 一键初始化默认个人办公空间（`POST /api/setup/office-default`）、`dream-audit` 体检雷达、一键清理过期锁 / 解除 `FROZEN`、导出只读 `user/catalog.md`。
+2. **记忆与资料（Memories & Notes）**：按办公语义展示 `L0`（进行中待办）、`L1`（重要结论与共识）、`L2`（参考资料与归档），支持检索、结构化新增/编辑、`base_version` 冲突提示（409）、安全 Markdown 预览（`<private>` 默认折叠）、软删除至回收站。
+3. **人脉通讯录（People）**：检索与管理 `people/p_*.md`（含别名、消歧线索、核验状态与动态反链），直接绕过 AI-only `[people].read_only`。
+4. **摘要与画像（Digest & Profile）**：维护 `user/digest/` 的 `active`/`periodic` 摘要卡；以**只读**方式浏览 `user_profile`（`ProfileStore.read_profile_for_workbench()` 返回活跃条目、待核验/过期条目与源状态，不暴露物理路径）。
+5. **设置与恢复（Settings & Recovery）**：切换 AI-only `read_only` 开关与 `people_access`（经 `config.lock` + `private/backups/config/` 原子落盘）、获取一等客户端全局粘贴片段（`office_rw` / `hub_ro`）、安装桌面快捷方式、浏览与恢复回收站及写前快照（**含 `config/*.toml` 配置快照恢复**）。
+
+### 无感本机安全与生命周期
+
+- **监听与鉴权**：严格绑定 `127.0.0.1:0`（`allow_reuse_address = False`，`daemon_threads = True`）；强校验 `Host` 白名单（`127.0.0.1:<port>` / `localhost:<port>`）；每次启动生成随机会话令牌经 URL fragment `#token=...` 传入前端存入 `sessionStorage` 并立即 `history.replaceState` 擦除，后续 API 经 `X-MemDock-Token` 与 `hmac.compare_digest` 校验。
+- **反 CSRF / 反 XSS / 隐私**：写请求拒绝跨站 `Origin` 与 `Sec-Fetch-Site`；统一返回严格 `Content-Security-Policy`（禁止外联资源与内联脚本）、`X-Content-Type-Options: nosniff`、`Cache-Control: no-store`；Markdown 预览完全转义零 Raw HTML，拦截 `javascript:` 链接，`<private>` 块默认折叠。
+- **运行态文件与自动退出**：`workbench.json` 与 `workbench.lock` 严格存放于 `<MEMORY_HOME>/private/locks/`（POSIX 上 `0o600` 创建，绝不写入 `in_repo` 工作区），退出时自动清理；启动宽限 `120s`、空闲超时 `60s`、浏览器 F5 刷新触发的 `tab-close` 享有 `8s` 宽限期（宽限期内收到心跳即取消退出），点击页面「关闭工作台」则立即退出。
 
 ---
 

@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-27
+
+### Added
+- **On-Demand Lightweight Local Web Workbench (`memdock.workbench`, `memdock ui` / `memdock workbench` / `memdock-ui`)**:
+  - Zero-dependency stdlib `ThreadingHTTPServer` bound strictly to `127.0.0.1:0` (`allow_reuse_address = False`, `daemon_threads = True`), never mounted inside `server.py` and zero background daemon when closed.
+  - Invisible localhost security: `Host` allowlist (`127.0.0.1:<port>` / `localhost:<port>`), per-session `X-MemDock-Token` (`hmac.compare_digest`, handed off via `#token=` fragment and scrubbed by `history.replaceState`), cross-site `Origin` / `Sec-Fetch-Site` rejection on writes, strict `Content-Security-Policy` + `X-Content-Type-Options: nosniff` + `Cache-Control: no-store`, zero raw HTML XSS-safe Markdown preview, and collapsed-by-default `<private>` blocks.
+  - Single-instance launcher (`workbench.json` + `workbench.lock` under `private/locks/`, `0o600` on POSIX, stale dead-PID recovery, clean removal on exit) and F5-safe auto-shutdown (`startup_grace_seconds = 120`, `tab_close_grace_seconds = 8`, `idle_timeout_seconds = 60`).
+  - Cross-platform one-click desktop shortcut generator (`--install-shortcut`, `--shortcut-dir`): Windows `.vbs` (`pythonw.exe` + ASCII `ChrW()` Unicode-safe command encoding), macOS `.command`, and Linux `.desktop`, guarded by the `memdock-workbench-shortcut` marker to refuse overwriting unrelated files.
+  - Zero-CDN offline vanilla ES-module SPA (`src/memdock/workbench/static/{index.html,styles.css,app.js}` bundled via `importlib.resources`), Chinese-first UI with instant EN toggle and auto/light/dark themes, featuring 5 office views: **Overview & Health** (KPIs, empty-home one-click onboarding, audit radar, unlock/unfreeze, `catalog.md` export), **Memories & Notes** (office-friendly L0/L1/L2 views, search, structured create/edit/conflict resolution/soft-delete), **People** (directory, alias/disambiguation editing, cross-space backlinks), **Digest & Profile** (editable `active`/`periodic` digests + read-only `user_profile` via `ProfileStore.read_profile_for_workbench()`), and **Settings & Recovery** (AI-only `read_only` toggles, Tier-1 copy-paste snippets, desktop shortcut install, trash & backup restore including `config/*.toml`).
+- **WorkBuddy (Tencent) Dual-Mode Adapter & Tier-1 Office Positioning (`adapters.py`, `config.py`, `bind.py`, `cli.py`)**:
+  - Added `workbuddy` client adapter supporting workspace `.mcp.json` (with precedence over `.codebuddy/mcp.json`) + `.codebuddy/rules/memdock.md`, standalone Hub (`.codebuddy/rules/memdock-hub.md`), attached read-only Hub, and `verify`/`doctor` alignment checks.
+  - Promoted `TIER1_CLIENTS = ("workbuddy", "antigravity", "codex")` while preserving full compatibility with `claude-code`, `cursor`, `claude-desktop`, and `generic`.
+  - Added `office-daily` preset (`topic`, `owner`, `review_due`, `source`) and `memdock init --office-default` bootstrapping a generic personal `office` space (`<MEMORY_HOME>/workspaces/office`, `external` mode, `people_access = "read_write"`, `[people]`/`[digest]` writable).
+  - Added `build_client_global_snippets()` producing copy-paste global snippets (`office_rw` / `hub_ro`) without ever modifying user global client configs.
+- **Transactional Config Safety & Human-vs-AI Write Separation (`bind.py`, `admin.py`, `writer.py`, `people.py`, `digest.py`)**:
+  - Serialized `config.toml` mutations under `private/locks/config.lock` with automatic `private/backups/config/` snapshots and `update_config_settings()`.
+  - Added programmatic `restore_backup(..., target_kind="config")` (exposed in the Workbench API) with pre-restore backup and `load_config()` rollback verification.
+  - Added explicit `bypass_ai_read_only=True` keyword support on transactional stores so human-direct edits in the Local Web Workbench bypass AI-only `read_only` gates while still enforcing `SECRET_DETECTED`, `FileLock`, `base_version`, `FROZEN`, backups, and soft-delete trash.
+
+### Changed
+- Updated `pyproject.toml` and `src/memdock/__init__.py` fallback version to `0.5.0`; kept `[project].dependencies` strictly limited to `mcp>=2.4.0,<3`.
+- Refocused `README.md`, `README.zh-CN.md`, `docs/MANUAL.md`, `docs/INSTALL_FOR_AGENTS.md`, `SECURITY.md`, `CONTRIBUTING.md`, `AGENTS.md`, and all 4 `docs/assets/architecture-*.png` diagrams on V1.8 daily office & developer memory, Tier-1 WorkBuddy / Antigravity / Codex, and the On-Demand Local Web Workbench.
+
 ## [0.4.1] - 2026-12-26
 
 ### Fixed

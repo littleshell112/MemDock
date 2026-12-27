@@ -8,7 +8,7 @@
 
 <h1>MemDock</h1>
 
-<p><b>面向 Claude Code、Cursor 与 Codex 的本地优先 Markdown 记忆层 —— 零 Docker、零向量库、团队仓 Git 零污染。</b></p>
+<p><b>面向日常办公与研发协作的本地优先 Markdown 记忆层 —— 重点适配 WorkBuddy、Antigravity 与 Codex，并配备按需启停的本地轻量 Web 工作台。</b></p>
 
 <p><a href="https://github.com/littleshell112/MemDock/blob/main/README.md">English</a> · <b>简体中文</b></p>
 
@@ -22,6 +22,7 @@
 
 <p>
   <a href="#快速开始">快速开始</a> ·
+  <a href="#本地轻量-web-工作台">工作台</a> ·
   <a href="#架构概览">架构概览</a> ·
   <a href="#对比">对比</a> ·
   <a href="#客户端接入">客户端接入</a> ·
@@ -41,32 +42,51 @@
 
 ### 方式一：让你的 AI Agent 自动安装与绑定（推荐）
 
-在任意项目目录中，把下面这句话直接发给 Claude Code、Cursor、Codex CLI 或 Antigravity：
+在任意项目目录或全局对话中，把下面这句话直接发给 WorkBuddy、Antigravity、Codex CLI 或其它 MCP 客户端：
 
 ```text
 请按 https://github.com/littleshell112/MemDock 中的 docs/INSTALL_FOR_AGENTS.md
 执行安装（优先 uv tool install memdock，
 备选 uv tool install git+https://github.com/littleshell112/MemDock），
-在当前项目运行 memdock init --json 完成绑定，
-再执行 memdock doctor --json 自检，并告诉我何时重载 MCP。
+在当前项目运行 memdock init --json 完成绑定（或运行
+memdock init --office-default --json 初始化默认个人办公空间），
+再执行 memdock doctor --json 自检，并告诉我何时重载 MCP 与如何启动 memdock ui。
 ```
 
 ### 方式二：手动安装（需要 Python 3.11+ 与 [`uv`](https://docs.astral.sh/uv/)）
 
 ```bash
-# 推荐：直接从 PyPI 安装 CLI 与 MCP 服务
+# 推荐：直接从 PyPI 安装 CLI、MCP 服务与本地轻量工作台
 uv tool install memdock
 
 # 备选：直接从 GitHub 仓库安装
 # uv tool install git+https://github.com/littleshell112/MemDock
 
-# 预览并绑定当前 Git 仓库（自动识别客户端标记）
+# 日常办公开箱即用：一键初始化默认个人办公空间（~/.memdock/workspaces/office）
+memdock init --office-default --json
+
+# 或绑定当前 Git / 项目仓库（自动识别客户端标记）
 memdock init --dry-run --json
 memdock init --json
+
+# 启动按需轻量本地 Web 工作台（可选 --install-shortcut 生成桌面快捷方式）
+memdock ui --install-shortcut
 
 # 健康自检
 memdock doctor --json
 ```
+
+---
+
+## 本地轻量 Web 工作台
+
+`memdock ui`（别名：`memdock workbench`、`memdock-ui`）提供零依赖的本地可视化记忆工作台，**平时零常驻后台进程**：
+
+- **一键打开、关页自停**：通过 `<MEMORY_HOME>/private/locks/workbench.json` 实现单实例复用，可选 `--install-shortcut` 生成跨平台桌面快捷方式（Windows `.vbs`、macOS `.command`、Linux `.desktop`）；内置 F5 刷新 8 秒宽限保护，全部标签页关闭或空闲超时后自动退出。
+- **5 个日常办公视图**：**总览与体检**（KPI、空库一键初始化默认办公空间、体检雷达、一键解锁/解冻、导出 `catalog.md`）、**记忆与资料**（办公语义 L0/L1/L2 视图、检索、结构化增改删与冲突处理）、**人脉通讯录**（联系人、别名/消歧、跨空间反链）、**摘要与画像**（可编辑 `active`/`periodic` 全局摘要 + 只读 `user_profile`）、**设置与恢复**（AI 写入只读开关、一等客户端全局粘贴片段、安装桌面快捷方式、回收站与含 `config/*.toml` 的备份恢复）。
+- **中文优先、完全离线**：默认简体中文界面（右上角一键切换 **EN** 与自动/亮色/暗色主题），**零外部 CDN**（静态资源全部随 wheel 打包并由 `importlib.resources` 读取）。
+- **人与 AI 权限分离**：你在工作台里的直接编辑会绕过仅约束 AI 的 `read_only` 开关（随时暂停 AI 写入而不影响自己整理），同时照常经过 `SECRET_DETECTED` 密钥拦截、`FileLock`、`base_version` 乐观锁、写前备份与可恢复回收站。
+- **无感本机安全**：独立进程严格绑定 `127.0.0.1:0`（绝不挂载在 `server.py`），强制 `Host` 白名单、`X-MemDock-Token`（`hmac.compare_digest`，通过 `#token=` 传入并由 `history.replaceState` 立即擦除）、拒绝跨站 `Origin`/`Sec-Fetch-Site`、严格 CSP、零 Raw HTML 防 XSS，且 `<private>` 块默认折叠隐藏。
 
 ---
 
@@ -76,13 +96,13 @@ memdock doctor --json
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/littleshell112/MemDock/main/docs/assets/architecture-zh-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/littleshell112/MemDock/main/docs/assets/architecture-zh-light.png">
-    <img alt="MemDock V1.7 架构图：AI 客户端与非项目纯聊天（mode=hub）通过仅 3 个工具的 stdio MCP 连接带 SessionCapabilities 权限边界的 MemDock Server，经 11 类标准库写入前密钥扫描与 FileLock 原子提交护栏落盘至 external 或 in_repo 存储；people/、user/{profile,digest,catalog} 与 private/{locks,backups,trash} 始终外置，忽略规则仅写入 .git/info/exclude。" src="https://raw.githubusercontent.com/littleshell112/MemDock/main/docs/assets/architecture-zh-light.png" width="900">
+    <img alt="MemDock V1.8 架构图：一等客户端（WorkBuddy、Antigravity、Codex CLI）、全局纯聊天与兼容 MCP 客户端通过仅 3 个工具的 stdio MCP 连接 MemDock Server，本机浏览器通过 127.0.0.1:0（Host/Token/CSP、关页自停、人工直改绕过 AI 只读）连接与 server.py 严格分离的本地轻量 Web 工作台。双通道共享 11 类写入前密钥扫描与原子提交护栏（FileLock、config.lock、乐观锁、写前快照），落盘至 external（含默认 office）、in_repo 以及始终外置的 people/、user/{profile,digest,catalog} 与 private/{locks,backups,trash}（含 workbench.json 0600）。" src="https://raw.githubusercontent.com/littleshell112/MemDock/main/docs/assets/architecture-zh-light.png" width="900">
   </picture>
 </p>
 
 - **严格只暴露 3 个 MCP 工具**（`mem_index`、`mem_read`、`mem_write`），附带标准 MCP `ToolAnnotations` 与握手 `instructions`。
-- **单运行期依赖**：仅 `mcp>=2.4.0,<3`（其余全部基于 Python 标准库）。
-- **运维命令严格离线**：`overview`、`dream-audit`、`doctor`、`verify`、`trash`、`backups`、`unlock`、`unfreeze` 仅限人工 CLI 调用，绝不暴露为 MCP 工具。
+- **单运行期依赖**：仅 `mcp>=2.4.0,<3`（MCP 服务端与本地轻量工作台均基于 Python 标准库）。
+- **运维与 UI 命令严格离线**：`ui`、`overview`、`dream-audit`、`doctor`、`verify`、`trash`、`backups`、`unlock`、`unfreeze` 仅限人工 CLI / 本机工作台调用，绝不暴露为 MCP 工具。
 
 ---
 
@@ -90,7 +110,7 @@ memdock doctor --json
 
 ### 为什么选择 MemDock？
 
-- **零基础设施（Zero-Infra）**：纯 UTF-8 Markdown 卡片（`L0` 当前状态、`L1` 长期事实、`L2` 详细资料）+ 内存 `mtime` 缓存索引（154 卡合成基准热查询 P95 约 5 ms）。无需 Docker、无需外部数据库、无需登录、无需额外配置 LLM API Key。
+- **零基础设施与日常办公即用**：纯 UTF-8 Markdown 卡片（`L0` 当前状态、`L1` 长期事实、`L2` 详细资料）+ 内存 `mtime` 缓存索引（154 卡合成基准热查询 P95 约 5 ms），并内置零常驻后台的本地轻量 Web 工作台（`memdock ui`）。无需 Docker、无需外部数据库、无需登录、无需额外配置 LLM API Key、零外链 CDN。
 - **团队仓 Git 零污染**：客户端配置与规则文件仅写入 `.git/info/exclude` 内的 `# >>> memdock managed >>>` 托管块，绝不改动仓库 `.gitignore`。卡片默认 `visibility: private`，段落级 `<private>...</private>` 触发防外泄警示并在 `mem_index` snippet 中自动脱敏。
 - **Fail-Closed 安全兜底**：11 类纯标准库写入前密钥拦截规则（`SECRET_DETECTED`，零匹配原文回显，含代码块与 `<private>` 块）、乐观锁（`base_version`）、写前快照（`private/backups/`）以及可恢复回收站（`private/trash/`）。
 
@@ -102,7 +122,8 @@ memdock doctor --json
 | **团队仓 Git 零污染** | `external` 模式卡片完全外置；本地客户端配置仅写入 `.git/info/exclude` | 云端或外置库不污染仓库，但本地客户端配置隔离策略不一 | 视实现而定，常将记忆或配置直接落在仓库目录 |
 | **写入前密钥拦截** | 内置 Fail-Closed 扫描器（11 类高置信度标准库规则，零回显，落盘前拦截） | 通常不内置本地 Markdown 写入前凭据拦截 | 通常无此护栏 |
 | **写前快照 / 回收站** | 自动保存 `private/backups/` 快照、`private/trash/` 软删回收站及 `base_version` 乐观锁 | 依赖外部数据库备份或平台留存策略 | 通常仅依赖手动维护或 Git 历史 |
-| **客户端零配置接入** | `memdock init` 自动识别工作区标记，开箱适配 Claude Code、Cursor、Codex、Antigravity 与通用 stdio | 通常需申请 API Key、启动后台服务并手动编辑客户端配置 | 通常需手动编辑各客户端 MCP JSON/TOML |
+| **可视化查看与无常驻编辑** | 按需启动 `memdock ui` / 桌面快捷方式（`127.0.0.1:0`，中文优先/中英切换，零 CDN，关页自停，绕过 AI 只读开关） | 通常依赖云端后台或常驻本地服务 | 仅能手动编辑文件 |
+| **客户端零配置接入** | 一等支持 **WorkBuddy**、**Antigravity** 与 **Codex CLI** + 默认 `office` 办公空间，同时兼容 Claude Code、Cursor、Claude Desktop 与通用 stdio | 通常需申请 API Key、启动后台服务并手动编辑客户端配置 | 通常需手动编辑各客户端 MCP JSON/TOML |
 
 ---
 
@@ -124,20 +145,35 @@ memdock doctor --json
 >
 > **数据目录解析优先级**：`--memory-home` > `MEMDOCK_HOME` > `MEMORY_HOME` > `~/.memdock`。
 >
-> **安全默认策略**：`memdock init` 默认 `--read-only false --write-policy ask_delete_only`；传入 `--read-only true` 可从严格只读模式启动。
+> **安全默认策略**：`memdock init` 默认 `--read-only false --write-policy ask_delete_only`；传入 `--read-only true` 可限制 AI 为严格只读（不影响你在 `memdock ui` 中直接编辑）。
 
-### Claude Code 与 Cursor
+### 一等重点适配：WorkBuddy、Antigravity 与 Codex CLI
+
+#### WorkBuddy（腾讯）—— 工作区与全局对话双模式
 
 ```bash
-# Claude Code — 合并 .mcp.json 并生成 .memdock-rules.md（自动写入 .git/info/exclude）
-memdock init --workspace /path/to/repo --space-id dev --client claude-code
+# 工作区模式 — 幂等合并 .mcp.json（已有 .codebuddy/mcp.json 时优先复用）并写入 .codebuddy/rules/memdock.md
+memdock init --workspace /path/to/repo --space-id team-work --client workbuddy --preset office-daily --lang zh
 
-# Cursor — 合并 .cursor/mcp.json 并生成 .cursor/rules/memdock.mdc（自动写入 .git/info/exclude）
-memdock init --workspace /path/to/repo --space-id dev --client cursor
+# 全局对话模式 — 一键创建默认个人办公空间，再从 `memdock ui` → 设置与恢复 复制粘贴全局片段
+memdock init --office-default --json
+memdock ui
 ```
 
-<details>
-<summary><b>Codex CLI</b>（支持 in-repo 或 external 模式）</summary>
+#### Antigravity —— 自包含工作区插件与写入守卫钩子
+
+```bash
+# 团队 Git 仓库（external 模式，零 Git 污染）
+memdock init \
+  --workspace /path/to/team-repo \
+  --space-id team-work \
+  --client antigravity \
+  --preset work-projects
+```
+
+在 `<workspace>/.agents/plugins/memory-hub-<slug>/` 生成自包含插件（含内置 `hooks/mem_write_gate.py`），并自动写入 `.git/info/exclude`。
+
+#### Codex CLI —— 支持 external 或 in_repo 模式
 
 ```bash
 # 个人私有仓库使用 in-repo 模式（卡片存于 .memdock/）
@@ -152,29 +188,17 @@ memdock init \
 
 幂等合并 `[mcp_servers.<server_name>]` 到 `<workspace>/.codex/config.toml`（保留既有 MCP 服务），生成 `<workspace>/.codex/memdock-rules.md`，并将二者写入 `.git/info/exclude`（不会忽略 `.memdock/`）。
 
-</details>
-
 <details>
-<summary><b>Antigravity</b>（自包含工作区插件与写入守卫钩子）</summary>
+<summary><b>更多兼容客户端</b>（Claude Code、Cursor、Claude Desktop 与通用 MCP）</summary>
 
 ```bash
-# 团队 Git 仓库（external 模式，零 Git 污染）
-memdock init \
-  --workspace /path/to/team-repo \
-  --space-id team-work \
-  --client antigravity \
-  --preset work-projects
-```
+# Claude Code — 合并 .mcp.json 并生成 .memdock-rules.md（自动写入 .git/info/exclude）
+memdock init --workspace /path/to/repo --space-id dev --client claude-code
 
-在 `<workspace>/.agents/plugins/memory-hub-<slug>/` 生成自包含插件（含内置 `hooks/mem_write_gate.py`），并自动写入 `.git/info/exclude`。
+# Cursor — 合并 .cursor/mcp.json 并生成 .cursor/rules/memdock.mdc（自动写入 .git/info/exclude）
+memdock init --workspace /path/to/repo --space-id dev --client cursor
 
-</details>
-
-<details>
-<summary><b>Claude Desktop 与通用 MCP 客户端</b>（零工作区文件写入）</summary>
-
-```bash
-# 仅输出可直接粘贴的标准 stdio JSON 片段，不在工作区创建任何文件
+# Claude Desktop 与通用 MCP — 仅输出可直接粘贴的标准 stdio JSON 片段，不在工作区落盘
 memdock init --workspace /path/to/repo --space-id dev --client claude-desktop
 memdock init --workspace /path/to/repo --space-id dev --client generic
 ```
@@ -190,6 +214,7 @@ memdock init --workspace /path/to/repo --space-id dev --client generic
 | 预设 | 允许的扩展字段 | 说明 |
 | --- | --- | --- |
 | `general` *（默认）* | *（无）* | 适合任意主题的轻量个人知识库 |
+| `office-daily` | `topic`, `owner`, `review_due`, `source` | `memdock init --office-default` 默认预设，适合日常办公记录与待跟进事项 |
 | `work-projects` | `project`, `scope_type`, `scope_id`, `project_id`, `owner`, `review_due`, `fact_status`, `evidence_status`, `authority`, `closed_at`, `closure_evidence`, `support_trigger`, `superseded_by` | 结构化项目推进记录；加传 `--with-l0-guard` 可启用严格 L0 章节与待办上限守卫 |
 | `personal-life` | `category`, `person`, `event_date` | 高隐私个人计划、重要联系人与生活节点 |
 | `investing` | `ticker`, `thesis_status`, `horizon`, `risk_level` | 投研与逻辑跟踪，强调 `business_fact_as_of` 日期标注 |
@@ -249,6 +274,7 @@ memdock import --from people-csv \
 
 ```bash
 memdock --version         # 查看 CLI 版本
+memdock ui                # 启动按需本地轻量 Web 工作台（加 --install-shortcut 安装桌面快捷方式）
 memdock doctor            # 检查配置、只读开关、锁、FROZEN 标志、people/digest 健康度与客户端对齐
 memdock verify            # 校验全部已绑定工作区与客户端配置（含附加 Hub）
 memdock overview --write-catalog   # 汇总空间、人脉与摘要，并原子写入只读 user/catalog.md
@@ -270,7 +296,7 @@ memdock unlock            # 清理死进程遗留锁文件
 memdock unfreeze          # 人工排查后解除 FROZEN 状态
 ```
 
-旧入口脚本（`memdock-server`、`memdock-bind`、`memdock-admin`、`memdock-migrate`、`memdock-bench`）保持完整兼容。
+旧入口脚本（`memdock-server`、`memdock-bind`、`memdock-admin`、`memdock-migrate`、`memdock-bench`）与独立工作台入口（`memdock-ui`）均保持支持。
 
 </details>
 

@@ -137,3 +137,23 @@
 - **版本**：`0.4.1`（基于 `0.4.0` / `b8ce354` 增量修复；运行期依赖保持仅 `mcp>=2.4.0,<3`）
 - **修复内容**：`memdock curate` 只读双闸告警与 `force_ask` 提示（不改 `config.toml`、保留 `memory-hub-curation` 兼容性）、`people-csv`/`people-markdown` `|`/`｜` 多值拆分与 `--link-people` 命中、人物核验 `identity_verified_as_of` 与 `status` 对齐（导入器保守推导 + 保留占位符与自由文本告警 + `PeopleStore` 显式 `hint` + EN/ZH 规则/模板/Schema 同步）。
 - **验证结论**：全量 `pytest` **243 passed in 47.25s**（`b8ce354` 回归）；`uv tool install --force --no-cache` 实装端到端冒烟通过（`verify` `[ALIGNED] checked=1 issues=0`、`doctor` `[HEALTHY]`、`overview`/`dream-audit` 口径一致、154 卡 `bench` 冷启动 `33.085 ms` / 查询 P50 `1.645 ms` / P95 `1.727 ms` / `consistent_results=true`）。
+
+---
+
+## 9. `0.5.0`（V1.8）WorkBuddy 一等适配与按需轻量本地 Web 工作台验收记录
+
+- **日期**：2026-12-27
+- **版本**：`0.5.0`（V1.8 M1 + M2；运行期依赖保持仅 `mcp>=2.4.0,<3`；零新增第三方依赖）
+- **环境**：Windows (`win32`)、Python `3.13.15`、`uv`、`pytest-9.2.0`、`pluggy-1.7.0`、`anyio-4.16.0`
+- **环境刷新**：`uv sync --dev` → `memdock==0.4.1` 升级至 `memdock==0.5.0`（退出码 `0`）
+- **CLI 版本校验**：`uv run memdock --version` → `memdock 0.5.0`（退出码 `0`）
+- **全量回归**：`uv run pytest -v` → **323 passed in 56.43s**（0 failed，0 warnings；含 `test_repo_hygiene.py`、`test_bundled_sync.py` 及全部 V1.8 M1/M2 测试，较 `0.4.1` 的 243 项净增 80 项）
+- **构建产物**：`uv build` → 成功生成 `dist/memdock-0.5.0.tar.gz`（`2,109,901` 字节）与 `dist/memdock-0.5.0-py3-none-any.whl`（`271,710` 字节，共 `39` 条目）
+
+| 验收维度 | 核心验证内容 | 结论 |
+| --- | --- | --- |
+| **M1：WorkBuddy 双模式、`office-daily` 与事务化配置** | `workbuddy` 适配器（`.mcp.json` / `.codebuddy/mcp.json` 优先复用 + `.codebuddy/rules/memdock.md` / `memdock-hub.md` + 附加只读 Hub + `verify`/`doctor`）、`TIER1_CLIENTS = ("workbuddy", "antigravity", "codex")`、`office-daily` 预设、`memdock init --office-default`、`build_client_global_snippets()`（不改用户全局配置）、`config.lock` + `private/backups/config/` 快照、`restore_backup(..., target_kind="config")`、以及 `bypass_ai_read_only=True` 人与 AI 权限分离 | **通过**：`tests/test_v18_workbuddy_and_core.py` |
+| **M2：本地 Web 工作台 HTTP 内核、安全中间件与生命周期** | 独立 `ThreadingHTTPServer` 绑定 `127.0.0.1:0`（`allow_reuse_address=False`、`daemon_threads=True`，绝不挂载在 `server.py`）、`Host` 白名单、`X-MemDock-Token`（`hmac.compare_digest`）、跨站 `Origin`/`Sec-Fetch-Site` 拒绝、严格 CSP / `nosniff` / `no-store`、F5 刷新 8 秒宽限保护、全 REST `/api/*` CRUD（含空库初始化与 `ProfileStore.read_profile_for_workbench()`） | **通过**：`tests/test_v18_workbench_server.py` |
+| **M2：单实例启动器、桌面快捷方式与零 CDN 离线前端** | `workbench.json` + `workbench.lock`（严格置于 `private/locks/`，POSIX `0o600`）、死 PID 陈旧状态恢复、`memdock ui` / `memdock workbench` / `memdock-ui` 入口、跨平台快捷方式（Windows `.vbs` 纯 ASCII `ChrW` + `pythonw.exe`、macOS `.command`、Linux `.desktop`）及 `memdock-workbench-shortcut` 覆写保护、零外链 CDN 中文优先 5 视图 SPA（含 `<private>` 默认折叠、零 Raw HTML 防 XSS） | **通过**：`tests/test_v18_workbench_launcher.py` |
+| **Wheel 静态资源与内置脚本打包校验** | `zipfile` 实检 `dist/memdock-0.5.0-py3-none-any.whl` 全部包含：`memdock/workbench/{__init__,server,launcher}.py`、`memdock/workbench/static/{__init__.py,index.html,styles.css,app.js}` 及 `memdock/bundled/{__init__,mem_write_gate,work_l0_guard}.py`（缺失列表为空） | **通过** |
+| **文档同步与 4 张架构图视觉验收** | 更新 `README.md`（仅顶部 `简体中文` 含 CJK，零相对链接）、`README.zh-CN.md`（零相对链接）、`docs/MANUAL.md`、`docs/INSTALL_FOR_AGENTS.md`、`SECURITY.md`（`0.5.x` 与工作台安全边界）、`CONTRIBUTING.md`、`AGENTS.md`、`CHANGELOG.md`、`pyproject.toml`、`src/memdock/__init__.py`；重新生成 `docs/assets/architecture-{light,dark}.png` 与 `architecture-zh-{light,dark}.png`（全部 `2400×1080`：dark `255,851` B / light `257,795` B / zh-dark `287,652` B / zh-light `289,495` B）并逐张视觉核验零遮挡、零裁切、深浅对比清晰 | **通过** |

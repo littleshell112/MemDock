@@ -1,6 +1,6 @@
 # Installing MemDock with an AI Agent
 
-This document is a deterministic runbook for AI agents (Antigravity, Codex CLI, Claude Code, Cursor, etc.) installing and binding MemDock for a user with zero manual config editing.
+This document is a deterministic runbook for AI agents (WorkBuddy, Antigravity, Codex CLI, Claude Code, Cursor, etc.) installing and binding MemDock for a user with zero manual config editing.
 
 ## Rules & Prohibitions
 
@@ -76,6 +76,8 @@ uv tool install memdock
 - If already installed, upgrade with `uv tool upgrade memdock`.
 - Do **not** run `memdock init` from an ephemeral `uvx` cache environment (`memdock init` rejects ephemeral cache paths so MCP configs do not break when caches are cleaned).
 
+- **If the user has no project repo / wants daily office memory across global chat**: run `memdock init --office-default --json` (bootstraps `<MEMORY_HOME>/workspaces/office` with `preset = "office-daily"`, `storage_mode = "external"`, `people_access = "read_write"`). Do **not** combine `--office-default` with workspace-binding flags (only `--memory-home`, `--lang`, and `--json` are accepted). Then tell the user to run `memdock ui` and copy the paste-ready global snippet for WorkBuddy / Antigravity / Codex from **Settings & Recovery** (never edit global client configs yourself).
+
 ### 3. Preview Binding (Dry Run)
 
 In the target project directory, run:
@@ -85,7 +87,8 @@ memdock init --dry-run --json
 ```
 
 - Automatically resolves the Git repository root (or current directory), derives a safe `space_id`, and detects workspace MCP client markers (`.agents/`, `.codex/`, `.cursor/`, `.mcp.json`, `CLAUDE.md`).
-- If the command exits with code `3` and `"status": "needs_client"`, ask the user which client they are using (`antigravity`, `codex`, `claude-code`, `cursor`, `claude-desktop`, or `generic`), then re-run with `--client <name>`.
+- If the command exits with code `3` and `"status": "needs_client"`, ask the user which client they are using (`workbuddy`, `antigravity`, `codex`, `claude-code`, `cursor`, `claude-desktop`, or `generic`), then re-run with `--client <name>`.
+- For **WorkBuddy (Tencent)** workspaces, `--client workbuddy` reuses an existing `.codebuddy/mcp.json` or merges root `.mcp.json` and writes `.codebuddy/rules/memdock.md`.
 
 ### 4. Apply Binding
 
@@ -99,9 +102,9 @@ memdock init --json
 
 - Only ask about optional flags when the user explicitly requests them:
   - `--storage in-repo` (store cards inside `<workspace>/.memdock/` to sync with a private repo)
-  - `--preset work-projects|personal-life|investing` (default is `general`)
+  - `--preset office-daily|work-projects|personal-life|investing` (default is `general`)
   - `--people-access read_only|read_write` (grant access to external `~/.memdock/people/`; default is `none`)
-  - `--read-only true` (start strictly read-only)
+  - `--read-only true` (start AI writes strictly read-only; human edits in `memdock ui` still work)
   - `--link-rules` (append an idempotent reference block into `AGENTS.md` / `CLAUDE.md`; off by default)
 - For cross-space personal memory (`mode="hub"`), use `memdock hub --workspace <dir> --client <name>` (standalone), `memdock hub --attach --workspace <project>` (attached read-only Hub), or `memdock hub --global-snippet --client <name>` (non-project global chat snippet; never touches global client files).
 - Re-running `memdock init --json` on an already-bound workspace is idempotent (`"status": "already_bound"`, exit code `0`).
@@ -123,3 +126,4 @@ Relay the `"next_steps"` from Step 4 clearly:
 
 1. Ask the user to restart or reload MCP servers in their client.
 2. After reload, verify connectivity by calling `mem_index()` with empty arguments.
+3. Optionally let the user know they can open the zero-daemon local Web Workbench anytime with `memdock ui` (or create a desktop shortcut via `memdock ui --install-shortcut`).

@@ -367,12 +367,14 @@ class ProfileStore:
     def _snapshot_referenced_spaces(
         self,
         items: list[ProfileItem],
+        *,
+        include_unconfirmed: bool = False,
     ) -> dict[str, dict[str, Card] | None]:
         """Scan each referenced space at most once directly from disk for one request."""
         space_ids = {
             src.space_id
             for item in items
-            if item.confirmed is True and item.sources
+            if (include_unconfirmed or item.confirmed is True) and item.sources
             for src in item.sources
         }
         snapshot: dict[str, dict[str, Card] | None] = {}
@@ -483,6 +485,51 @@ class ProfileStore:
                 {"item_id": item.item_id, "text": item.text} for item in live_items
             ],
             "content": _format_bullets(live_items),
+        }
+
+    def read_profile_for_workbench(self) -> dict[str, Any]:
+        """Read-only profile payload for local human workbench with zero host paths."""
+        path = self.profile_path()
+        if not path.is_file():
+            return {
+                "exists": False,
+                "title": PROFILE_TITLE,
+                "updated": None,
+                "version": None,
+                "active_items": [],
+                "pending_items": [],
+            }
+        _raw_bytes, version, updated, title, items = self._load_profile_doc()
+        snapshot = self._snapshot_referenced_spaces(items, include_unconfirmed=True)
+        active_items: list[dict[str, Any]] = []
+        pending_items: list[dict[str, Any]] = []
+        for item in items:
+            sources_payload = [
+                {
+                    "space_id": src.space_id,
+                    "card_id": src.card_id,
+                    "card_version": src.card_version,
+                    "valid": self._is_source_valid_in_snapshot(src, snapshot),
+                }
+                for src in item.sources
+            ]
+            entry = {
+                "item_id": item.item_id,
+                "text": item.text,
+                "confirmed": item.confirmed,
+                "sources": sources_payload,
+            }
+            if self._is_item_live_in_snapshot(item, snapshot):
+                active_items.append(entry)
+            else:
+                pending_items.append(entry)
+        return {
+            "exists": True,
+            "title": title,
+            "updated": updated,
+            "version": version,
+            "active_items": active_items,
+            "pending_items": pending_items,
         }
 
     def list_curation_entries(

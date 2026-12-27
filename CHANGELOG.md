@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.2] - 2026-12-27
+
 ### Added
 - **5-state L0 lifecycle (`cards.py`, `writer.py`, `server.py`, `presets.py`, `workbench/static/app.js`)**:
   - Extended `L0_VALID_LIFECYCLES` to `active`, `on_hold`, `support_on_demand`, `closed`, and `archived`.

@@ -169,3 +169,20 @@
 - **全量回归**：`uv run pytest -v` → **326 passed in 41.93s**（0 failed，0 warnings）
 - **构建产物**：`uv build` → 成功生成 `dist/memdock-0.5.1.tar.gz`（`2,198,785` 字节）与 `dist/memdock-0.5.1-py3-none-any.whl`（`284,270` 字节，共 `39` 条目，静态资源完整打包）
 - **实机视觉与静态门禁**：Playwright 实机验收桌面 `1360×840` 亮/暗双主题、中/英双语、5 个视图、`Ctrl+K` 快速命令面板及 `800×900` 窄屏响应式布局（0 console errors / 0 warnings）；Impeccable 静态设计检测 `[]`（0 告警）；刷新 `docs/assets/workbench-{zh,en}.png` 截图并同步 `README.md` / `README.zh-CN.md` / `CHANGELOG.md`。
+
+---
+
+## 11. `0.5.2` 5 态 L0 生命周期、无感守卫、`dream-audit` 提醒与 Web 工作台 UX/无障碍验收记录
+
+- **日期**：2026-12-27
+- **版本**：`0.5.2`（运行期依赖保持仅 `mcp>=2.4.0,<3`；零新增第三方依赖、零外部 CDN）
+- **环境**：Windows (`win32`)、Python `3.12.15`、`uv`、`pytest-9.2.0`、`pluggy-1.7.0`、`anyio-4.16.0`
+- **环境刷新**：`uv sync --dev` → `memdock==0.5.1` 升级至 `memdock==0.5.2`（退出码 `0`）
+- **CLI 版本校验**：`uv run memdock --version` → `memdock 0.5.2`（退出码 `0`）
+- **全量回归**：`PYTHONUTF8=1 uv run pytest -v` → **330 passed in 49.45s**（0 failed，0 warnings；含新增 `tests/test_lifecycle_and_soft_guards.py`、`tests/test_bundled_sync.py` 与 `tests/test_repo_hygiene.py`）
+- **构建产物**：`uv build` → 成功生成 `dist/memdock-0.5.2.tar.gz`（`3,715,621` 字节）与 `dist/memdock-0.5.2-py3-none-any.whl`（`288,888` 字节，共 `39` 条目，静态前端与内置脚本完整打包，缺失列表为空）
+- **核心能力与实机视觉验收**：
+  - 5 态 L0 生命周期（`active` / `on_hold` / `support_on_demand` / `closed` / `archived`）全链路通过（`cards.py` / `writer.py` / `server.py` / `presets.py` / Web 工作台）；
+  - `work_l0_guard.py` 扩展字段与 `review_due` 校验默认仅输出非阻断 `[WARN]`（`--strict` 可升级硬拦截），与 `templates/guards/work_l0_guard.py` 字节级一致；
+  - `dream-audit` 的 `stale_active_l0` 仅统计 `lifecycle == "active"` 且严格优先取 `business_fact_as_of`（缺省回退 `updated`，永不取 `mtime`），新增 `metadata_reminders`；
+  - Playwright 实机验证亮/暗主题 WCAG AA 对比度、5 态语义徽章与 `.meta-kv` 胶囊、`/` 与 `j`/`k` 快捷键、弹窗焦点锁定及 `375px` 窄屏零水平溢出（0 console errors），并刷新脱敏双语截图 `docs/assets/workbench-{zh,en}.png`。

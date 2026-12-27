@@ -133,7 +133,7 @@ def test_reexports_and_pyproject_scripts() -> None:
     assert launch_workbench is launcher_mod.launch_workbench
 
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert pyproject["project"]["version"] == "0.5.1"
+    assert pyproject["project"]["version"] == "0.5.2"
     assert pyproject["project"]["dependencies"] == ["mcp>=2.4.0,<3"]
     assert (
         pyproject["project"]["scripts"]["memdock-ui"]

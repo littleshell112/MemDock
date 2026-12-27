@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import sys
+import tomllib
 
 import pytest
 
@@ -27,7 +28,9 @@ from memdock.bind import (
     bind_curation_workspace,
     bind_hub_workspace,
     bind_workspace,
+    build_client_global_snippets,
     build_hub_global_snippet,
+    ensure_default_office_space,
     inspect_missing_write_policy_bindings,
     update_config_settings,
 )
@@ -1643,3 +1646,385 @@ def test_attach_hub_reconciles_against_locked_config_state(
         attach_hub_to_workspace(mem_home, ws, client="workbuddy", allowed_spaces=["other"])
     assert exc_unbound.value.code == ErrorCode.SPACE_UNBOUND.value
     assert cfg_path.read_text(encoding="utf-8") == mutation_payload
+
+
+def test_office_default_fresh_home_and_idempotency(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mem_home = tmp_path / "fresh_memory_home"
+    lock_events: list[tuple[str, int]] = []
+    depth = 0
+    real_lock = bind_mod.FileLock
+
+    class _TrackingLock:
+        def __init__(self, lock_path: Path, *args, **kwargs):
+            self._inner = real_lock(lock_path, *args, **kwargs)
+            self._lock_path = lock_path
+
+        def __enter__(self):
+            nonlocal depth
+            depth += 1
+            lock_events.append((self._lock_path.name, depth))
+            assert depth == 1, f"Nested FileLock detected: {self._lock_path}"
+            return self._inner.__enter__()
+
+        def __exit__(self, exc_type, exc, tb):
+            nonlocal depth
+            try:
+                return self._inner.__exit__(exc_type, exc, tb)
+            finally:
+                depth -= 1
+
+    monkeypatch.setattr(bind_mod, "FileLock", _TrackingLock)
+
+    res = ensure_default_office_space(mem_home, lang="zh")
+    assert res["created"] is True
+    assert res["space_id"] == "office"
+    assert res["config_bootstrapped"] is True
+    expected_ws = canonical_path(mem_home / "workspaces" / "office")
+    expected_root = canonical_path(mem_home / "spaces" / "office")
+    assert res["workspace"] == str(expected_ws)
+    assert res["space_root"] == str(expected_root)
+    assert expected_ws.is_dir()
+    assert ("config.lock", 1) in lock_events
+
+    for layer_dir in ("L0", "L1", "L2"):
+        assert (expected_root / layer_dir).is_dir()
+    assert not (expected_root / "L1_Facts").exists()
+    assert not (expected_root / "L2_Details").exists()
+
+    cfg_path = mem_home / "config.toml"
+    raw_bytes = cfg_path.read_bytes()
+    assert not raw_bytes.startswith(b"\xef\xbb\xbf")
+
+    cfg = load_config(mem_home)
+    assert cfg.read_only is False
+    assert cfg.profile.read_only is True
+    assert cfg.people.read_only is False
+    assert cfg.digest.read_only is False
+    office_b = cfg.get_space_binding("office")
+    assert office_b.workspace == expected_ws
+    assert office_b.preset == "office-daily"
+    assert office_b.storage_mode == "external"
+    assert office_b.client == "generic"
+    assert office_b.read_only is False
+    assert office_b.people_access == "read_write"
+    assert office_b.allowed_extra_fields == ("topic", "owner", "review_due", "source")
+
+    # Customize toggles and confirm repeat call is strictly idempotent.
+    update_config_settings(
+        mem_home,
+        people_read_only=True,
+        digest_read_only=True,
+        space_read_only={"office": True},
+        workspace_people_access={str(expected_ws): "read_only"},
+    )
+    customized_bytes = cfg_path.read_bytes()
+
+    lock_events.clear()
+    res2 = ensure_default_office_space(mem_home, lang="en")
+    assert res2["created"] is False
+    assert res2["config_bootstrapped"] is False
+    assert res2["space_id"] == "office"
+    assert res2["workspace"] == str(expected_ws)
+    assert res2["space_root"] == str(expected_root)
+    assert res2["read_only"] is True
+    assert res2["people_access"] == "read_only"
+    assert cfg_path.read_bytes() == customized_bytes
+    assert ("config.lock", 1) in lock_events
+
+    with pytest.raises(MemDockError) as exc_lang:
+        ensure_default_office_space(mem_home, lang="fr")
+    assert exc_lang.value.code == ErrorCode.INVALID_ARGUMENT.value
+
+
+def test_office_default_existing_config_preserves_settings_and_bindings(
+    tmp_path: Path,
+) -> None:
+    mem_home = tmp_path / "existing_memory_home"
+    mem_home.mkdir(parents=True)
+    ws_work = tmp_path / "ws_work"
+    ws_work.mkdir()
+    cfg_path = mem_home / "config.toml"
+    initial_cfg = (
+        "read_only = true\n\n"
+        "[profile]\n"
+        "read_only = true\n\n"
+        "[people]\n"
+        "read_only = true\n"
+        'allowed_extra_fields = ["tier"]\n\n'
+        "[digest]\n"
+        "read_only = true\n\n"
+        "[[bindings]]\n"
+        f"workspace = {_toml_str(str(canonical_path(ws_work)))}\n"
+        'space_id = "work"\n'
+        "read_only = true\n"
+        'client = "codex"\n'
+    )
+    cfg_path.write_text(initial_cfg, encoding="utf-8", newline="\n")
+
+    res = ensure_default_office_space(mem_home, lang="zh")
+    assert res["created"] is True
+    assert res["config_bootstrapped"] is False
+    assert res["space_id"] == "office"
+
+    cfg = load_config(mem_home)
+    assert cfg.read_only is True
+    assert cfg.profile.read_only is True
+    assert cfg.people.read_only is True
+    assert cfg.people.allowed_extra_fields == ("tier",)
+    assert cfg.digest.read_only is True
+
+    work_b = cfg.get_space_binding("work")
+    assert work_b.workspace == canonical_path(ws_work)
+    assert work_b.read_only is True
+    assert work_b.client == "codex"
+
+    office_b = cfg.get_space_binding("office")
+    assert office_b.preset == "office-daily"
+    assert office_b.storage_mode == "external"
+    assert office_b.client == "generic"
+    assert office_b.read_only is False
+    assert office_b.people_access == "read_write"
+
+    office_root = cfg.resolve_space_root("office")
+    assert (office_root / "L0").is_dir()
+    assert (office_root / "L1").is_dir()
+    assert (office_root / "L2").is_dir()
+    assert not (office_root / "L1_Facts").exists()
+    assert not (office_root / "L2_Details").exists()
+
+    cfg_backups = list((mem_home / "private" / "backups" / "config").glob("*.toml"))
+    assert len(cfg_backups) == 1
+    assert cfg_backups[0].read_bytes() == initial_cfg.encode("utf-8")
+
+    # Pre-existing binding occupying workspaces/office with a custom space_id is preserved.
+    mem_home_custom = tmp_path / "custom_ws_home"
+    custom_office_ws = mem_home_custom / "workspaces" / "office"
+    custom_office_ws.mkdir(parents=True)
+    custom_cfg_path = mem_home_custom / "config.toml"
+    custom_cfg_text = (
+        "read_only = true\n\n"
+        "[profile]\nread_only = true\n\n"
+        "[[bindings]]\n"
+        f"workspace = {_toml_str(str(canonical_path(custom_office_ws)))}\n"
+        'space_id = "my-office"\n'
+        "read_only = true\n"
+        'client = "workbuddy"\n'
+    )
+    custom_cfg_path.write_text(custom_cfg_text, encoding="utf-8", newline="\n")
+    res_custom = ensure_default_office_space(mem_home_custom)
+    assert res_custom["created"] is False
+    assert res_custom["config_bootstrapped"] is False
+    assert res_custom["space_id"] == "my-office"
+    assert custom_cfg_path.read_text(encoding="utf-8") == custom_cfg_text
+
+
+def test_office_default_cli_and_needs_client_hint(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    mem_home = tmp_path / "cli_office_home"
+    rc = cli_main(
+        [
+            "init",
+            "--office-default",
+            "--memory-home",
+            str(mem_home),
+            "--lang",
+            "zh",
+            "--json",
+        ]
+    )
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["created"] is True
+    assert payload["status"] == "created"
+    assert payload["space_id"] == "office"
+    assert payload["config_bootstrapped"] is True
+    assert payload["verify_command"] == "memdock doctor --json"
+    assert payload["next_steps"]
+
+    rc2 = cli_main(
+        [
+            "init",
+            "--office-default",
+            "--memory-home",
+            str(mem_home),
+            "--lang",
+            "en",
+            "--json",
+        ]
+    )
+    assert rc2 == 0
+    payload2 = json.loads(capsys.readouterr().out)
+    assert payload2["created"] is False
+    assert payload2["status"] == "already_exists"
+
+    # Non-JSON text output also exits cleanly.
+    rc3 = cli_main(
+        [
+            "init",
+            "--office-default",
+            "--memory-home",
+            str(mem_home),
+            "--lang",
+            "zh",
+        ]
+    )
+    assert rc3 == 0
+    assert "office" in capsys.readouterr().out
+
+    # Incompatible flags rejected cleanly.
+    ws_empty = tmp_path / "empty_ws"
+    ws_empty.mkdir()
+    rc_bad = cli_main(
+        [
+            "init",
+            "--office-default",
+            "--workspace",
+            str(ws_empty),
+            "--memory-home",
+            str(mem_home),
+        ]
+    )
+    assert rc_bad == 1
+    capsys.readouterr()
+
+    # needs_client hint includes workbuddy.
+    rc_nc = cli_main(
+        [
+            "init",
+            "--workspace",
+            str(ws_empty),
+            "--memory-home",
+            str(mem_home),
+            "--allow-ephemeral",
+            "--json",
+        ]
+    )
+    assert rc_nc == 3
+    nc_payload = json.loads(capsys.readouterr().out)
+    assert nc_payload["status"] == "needs_client"
+    assert "workbuddy" in nc_payload["hint"]
+
+
+@pytest.mark.parametrize(
+    "client",
+    [
+        "workbuddy",
+        "antigravity",
+        "codex",
+        "claude-code",
+        "claude-desktop",
+        "cursor",
+        "generic",
+    ],
+)
+@pytest.mark.parametrize("mode", ["office_rw", "hub_ro"])
+def test_global_snippets_all_clients_and_modes_no_side_effects(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    client: str,
+    mode: str,
+) -> None:
+    fake_home = tmp_path / "fake_home"
+    fake_home.mkdir()
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
+
+    mem_home = tmp_path / "snippet_mh"
+    custom_py = tmp_path / "custom_bin" / "python"
+    res = build_client_global_snippets(
+        mem_home,
+        client=client,
+        mode=mode,
+        lang="zh",
+        python_exe=custom_py,
+    )
+    assert res["client"] == client
+    assert res["mode"] == mode
+    assert res["files_written"] == []
+    assert res["target_path_hint"]
+    assert res["instructions"]
+    assert list(fake_home.iterdir()) == []
+    assert not (mem_home / "config.toml").exists()
+
+    server_name = res["server_name"]
+    if client == "codex":
+        assert res["snippet_format"] == "toml"
+        parsed = tomllib.loads(res["snippet"])
+        srv = parsed["mcp_servers"][server_name]
+    else:
+        assert res["snippet_format"] == "json"
+        parsed = json.loads(res["snippet"])
+        srv = parsed["mcpServers"][server_name]
+
+    assert srv["command"] == str(custom_py)
+    assert srv["args"][:2] == ["-m", "memdock.server"]
+    assert srv["env"] == {"PYTHONUTF8": "1"}
+    assert "--memory-home" in srv["args"]
+    mh_idx = srv["args"].index("--memory-home")
+    assert srv["args"][mh_idx + 1] == str(canonical_path(mem_home))
+
+    if mode == "office_rw":
+        assert server_name == "memdock-office"
+        assert "--workspace" in srv["args"]
+        ws_idx = srv["args"].index("--workspace")
+        assert srv["args"][ws_idx + 1] == str(
+            canonical_path(mem_home / "workspaces" / "office")
+        )
+        assert "--write-policy" in srv["args"]
+        wp_idx = srv["args"].index("--write-policy")
+        assert srv["args"][wp_idx + 1] == "ask_delete_only"
+        assert "--hub-read-only" not in srv["args"]
+    else:
+        assert server_name == "memdock-hub"
+        assert "--mode" in srv["args"]
+        assert srv["args"][srv["args"].index("--mode") + 1] == "hub"
+        assert "--hub-read-only" in srv["args"]
+        assert res["hub_read_only"] is True
+        assert res["rules"]
+
+    if client == "workbuddy":
+        assert ".codebuddy/.mcp.json" in res["target_path_hint"]
+    elif client == "codex":
+        assert ".codex/config.toml" in res["target_path_hint"]
+
+
+def test_global_snippets_validation_english_and_custom_office_workspace(
+    tmp_path: Path,
+) -> None:
+    mem_home = tmp_path / "mh_custom_office"
+    custom_ws = tmp_path / "my_office_dir"
+    custom_ws.mkdir()
+    bind_workspace(
+        mem_home,
+        custom_ws,
+        "office",
+        client="generic",
+        preset="office-daily",
+        read_only=False,
+    )
+
+    res_en = build_client_global_snippets(
+        mem_home,
+        client="antigravity",
+        mode="office_rw",
+        lang="en",
+    )
+    parsed = json.loads(res_en["snippet"])
+    args = parsed["mcpServers"]["memdock-office"]["args"]
+    assert args[args.index("--workspace") + 1] == str(canonical_path(custom_ws))
+    assert any("never modifies" in line.lower() for line in res_en["instructions"])
+
+    with pytest.raises(MemDockError) as exc_mode:
+        build_client_global_snippets(mem_home, mode="invalid")
+    assert exc_mode.value.code == ErrorCode.INVALID_ARGUMENT.value
+
+    with pytest.raises(MemDockError) as exc_client:
+        build_client_global_snippets(mem_home, client="unknown-client")
+    assert exc_client.value.code == ErrorCode.INVALID_ARGUMENT.value
+
+    with pytest.raises(MemDockError) as exc_lang:
+        build_client_global_snippets(mem_home, lang="de")
+    assert exc_lang.value.code == ErrorCode.INVALID_ARGUMENT.value

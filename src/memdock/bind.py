@@ -20,6 +20,7 @@ from typing import Any
 
 from memdock.adapters import (
     VALID_LANGS,
+    _render_codex_server_section,
     _resolve_workbuddy_mcp_path,
     apply_attached_hub_adapter,
     apply_client_adapter,
@@ -34,6 +35,7 @@ from memdock.adapters import (
 from memdock.bundled import read_bundled_script
 from memdock.config import (
     RESERVED_NEW_SPACE_IDS,
+    TIER1_CLIENTS,
     VALID_CLIENTS,
     VALID_PEOPLE_ACCESS,
     VALID_STORAGE_MODES,
@@ -50,9 +52,92 @@ from memdock.writer import FileLock, _atomic_write_bytes
 
 _SPACE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _VALID_WRITE_POLICIES = ("ask_all", "ask_delete_only", "auto")
+_VALID_GLOBAL_SNIPPET_MODES = ("office_rw", "hub_ro")
+_DEFAULT_OFFICE_SPACE_ID = "office"
+_STANDARD_SPACE_DIRS = ("L0", "L1", "L2")
 _ATTACHABLE_CLIENTS = frozenset({"antigravity", "codex", "workbuddy", "claude-code", "cursor"})
 _HOOK_MATCHER = "call_mcp_tool|mem_index|mem_read|mem_write|.*mem_(index|read|write)"
 _DEFAULT_HOOK_TIMEOUT = 10
+
+_GLOBAL_CLIENT_TARGETS: dict[str, dict[str, Any]] = {
+    "workbuddy": {
+        "target_path_hint": "~/.codebuddy/.mcp.json",
+        "instructions_zh": (
+            "将下方 JSON 片段合并粘贴到 ~/.codebuddy/.mcp.json 的 mcpServers 中（或在 WorkBuddy 客户端的 MCP 设置面板导入），然后重启/刷新 MCP 服务。",
+            "MemDock 绝不会自动修改你的全局客户端配置文件。",
+        ),
+        "instructions_en": (
+            "Merge and paste the JSON snippet below into `mcpServers` in `~/.codebuddy/.mcp.json` (or import it in WorkBuddy's MCP settings panel), then reload/restart MCP servers.",
+            "MemDock never modifies your global client configuration files.",
+        ),
+    },
+    "antigravity": {
+        "target_path_hint": "~/.gemini/antigravity/mcp_config.json",
+        "instructions_zh": (
+            "将下方 JSON 片段合并粘贴到 ~/.gemini/antigravity/mcp_config.json 的 mcpServers 中（或在 Antigravity 的 MCP 设置面板添加），然后重启/刷新 MCP 服务。",
+            "MemDock 绝不会自动修改你的全局客户端配置文件。",
+        ),
+        "instructions_en": (
+            "Merge and paste the JSON snippet below into `mcpServers` in `~/.gemini/antigravity/mcp_config.json` (or add it in Antigravity's MCP settings panel), then reload/restart MCP servers.",
+            "MemDock never modifies your global client configuration files.",
+        ),
+    },
+    "codex": {
+        "target_path_hint": "~/.codex/config.toml",
+        "instructions_zh": (
+            "将下方 TOML 片段追加到 ~/.codex/config.toml（保留原有其他 MCP 服务配置），然后重启 Codex 会话。",
+            "MemDock 绝不会自动修改你的全局客户端配置文件。",
+        ),
+        "instructions_en": (
+            "Append the TOML snippet below to `~/.codex/config.toml` (preserving existing MCP server entries), then restart your Codex session.",
+            "MemDock never modifies your global client configuration files.",
+        ),
+    },
+    "claude-code": {
+        "target_path_hint": "~/.claude.json",
+        "instructions_zh": (
+            "将下方 JSON 片段合并到 ~/.claude.json 的 mcpServers 中（或使用 `claude mcp add` 添加），然后重启 Claude Code。",
+            "MemDock 绝不会自动修改你的全局客户端配置文件。",
+        ),
+        "instructions_en": (
+            "Merge the JSON snippet below into `mcpServers` in `~/.claude.json` (or register it via `claude mcp add`), then restart Claude Code.",
+            "MemDock never modifies your global client configuration files.",
+        ),
+    },
+    "claude-desktop": {
+        "target_path_hint": "claude_desktop_config.json",
+        "instructions_zh": (
+            "将下方 JSON 片段合并到 Claude Desktop 的 claude_desktop_config.json 的 mcpServers 中，然后完全重启 Claude Desktop。",
+            "MemDock 绝不会自动修改你的全局客户端配置文件。",
+        ),
+        "instructions_en": (
+            "Merge the JSON snippet below into `mcpServers` in Claude Desktop's `claude_desktop_config.json`, then restart Claude Desktop.",
+            "MemDock never modifies your global client configuration files.",
+        ),
+    },
+    "cursor": {
+        "target_path_hint": "~/.cursor/mcp.json",
+        "instructions_zh": (
+            "将下方 JSON 片段合并到 ~/.cursor/mcp.json 的 mcpServers 中，然后在 Cursor 设置中刷新 MCP 服务。",
+            "MemDock 绝不会自动修改你的全局客户端配置文件。",
+        ),
+        "instructions_en": (
+            "Merge the JSON snippet below into `mcpServers` in `~/.cursor/mcp.json`, then refresh MCP servers in Cursor settings.",
+            "MemDock never modifies your global client configuration files.",
+        ),
+    },
+    "generic": {
+        "target_path_hint": "mcpServers JSON config",
+        "instructions_zh": (
+            "将下方 JSON 片段合并到你所使用的 MCP 客户端全局配置（mcpServers）中，然后重启或刷新 MCP 服务。",
+            "MemDock 绝不会自动修改你的全局客户端配置文件。",
+        ),
+        "instructions_en": (
+            "Merge the JSON snippet below into your MCP client's global `mcpServers` configuration, then restart or reload MCP servers.",
+            "MemDock never modifies your global client configuration files.",
+        ),
+    },
+}
 
 
 def _log(level: str, msg: str) -> None:
@@ -1300,6 +1385,309 @@ def build_hub_global_snippet(
         "rules": rules_md,
         "security_notes": security_notes,
         "files_written": [str(p) for p in files_written],
+    }
+
+
+def _office_space_result(
+    *,
+    created: bool,
+    config_bootstrapped: bool,
+    cfg: HubConfig,
+    binding: SpaceBinding,
+    space_root: Path,
+    cfg_path: Path,
+) -> dict[str, Any]:
+    return {
+        "created": created,
+        "space_id": binding.space_id,
+        "workspace": str(binding.workspace),
+        "space_root": str(space_root),
+        "config_bootstrapped": config_bootstrapped,
+        "config_path": str(cfg_path),
+        "storage_mode": binding.storage_mode,
+        "preset": binding.preset,
+        "client": binding.client,
+        "read_only": binding.read_only,
+        "people_access": binding.people_access,
+        "global_read_only": cfg.read_only,
+        "profile_read_only": cfg.profile.read_only,
+        "people_read_only": cfg.people.read_only,
+        "digest_read_only": cfg.digest.read_only,
+    }
+
+
+def ensure_default_office_space(
+    memory_home: Path,
+    *,
+    lang: str = "zh",
+) -> dict[str, Any]:
+    """Idempotently bootstrap or reuse the generic default personal office space."""
+    if lang not in VALID_LANGS:
+        raise MemDockError(
+            ErrorCode.INVALID_ARGUMENT,
+            f"Invalid lang '{lang}'. Expected one of: {', '.join(VALID_LANGS)}.",
+        )
+
+    mem_home_canon = canonical_path(memory_home)
+    raw_office_ws = mem_home_canon / "workspaces" / _DEFAULT_OFFICE_SPACE_ID
+    raw_office_ws.mkdir(parents=True, exist_ok=True)
+    office_ws_canon = canonical_path(raw_office_ws)
+    office_ws_key = canonical_key(office_ws_canon)
+
+    cfg_path = mem_home_canon / "config.toml"
+    preset_obj = get_preset("office-daily")
+    office_binding: dict[str, Any] = {
+        "workspace": str(office_ws_canon),
+        "space_id": _DEFAULT_OFFICE_SPACE_ID,
+        "read_only": False,
+        "storage_mode": "external",
+        "preset": preset_obj.name,
+        "client": "generic",
+        "people_access": "read_write",
+    }
+    if preset_obj.allowed_extra_fields:
+        office_binding["allowed_extra_fields"] = list(preset_obj.allowed_extra_fields)
+
+    with FileLock(_config_lock_path(mem_home_canon)):
+        _ensure_memory_home_dirs(mem_home_canon, include_hub_dirs=True)
+
+        if not cfg_path.is_file():
+            cfg_text = _render_config_toml(
+                global_read_only=False,
+                profile_read_only=True,
+                bindings=[office_binding],
+                people_config={"read_only": False},
+                digest_config={"read_only": False},
+            )
+            _atomic_write_text(cfg_path, cfg_text)
+            try:
+                validated_cfg = load_config(mem_home_canon)
+            except Exception:
+                cfg_path.unlink(missing_ok=True)
+                raise
+            space_root = validated_cfg.resolve_space_root(_DEFAULT_OFFICE_SPACE_ID)
+            for layer_dir in _STANDARD_SPACE_DIRS:
+                (space_root / layer_dir).mkdir(parents=True, exist_ok=True)
+            binding = validated_cfg.get_space_binding(_DEFAULT_OFFICE_SPACE_ID)
+            return _office_space_result(
+                created=True,
+                config_bootstrapped=True,
+                cfg=validated_cfg,
+                binding=binding,
+                space_root=space_root,
+                cfg_path=cfg_path,
+            )
+
+        (
+            global_ro,
+            profile_ro,
+            people_cfg,
+            digest_cfg,
+            bindings,
+            prev_cfg_bytes,
+        ) = _read_raw_config(cfg_path)
+
+        matched_sid: str | None = None
+        for b in bindings:
+            b_sid = b.get("space_id")
+            if isinstance(b_sid, str) and b_sid.lower() == _DEFAULT_OFFICE_SPACE_ID:
+                matched_sid = b_sid
+                break
+        if matched_sid is None:
+            for b in bindings:
+                b_ws = b.get("workspace")
+                b_sid = b.get("space_id")
+                if (
+                    isinstance(b_ws, str)
+                    and b_ws.strip()
+                    and canonical_key(Path(b_ws)) == office_ws_key
+                    and isinstance(b_sid, str)
+                    and b_sid.strip()
+                ):
+                    matched_sid = b_sid
+                    break
+
+        if matched_sid is not None:
+            existing_cfg = load_config(mem_home_canon)
+            existing_binding = existing_cfg.get_space_binding(matched_sid)
+            space_root = existing_cfg.resolve_space_root(existing_binding.space_id)
+            if existing_binding.storage_mode == "external":
+                for layer_dir in _STANDARD_SPACE_DIRS:
+                    (space_root / layer_dir).mkdir(parents=True, exist_ok=True)
+            return _office_space_result(
+                created=False,
+                config_bootstrapped=False,
+                cfg=existing_cfg,
+                binding=existing_binding,
+                space_root=space_root,
+                cfg_path=cfg_path,
+            )
+
+        # Non-destructive append: preserve existing global, profile, people, digest toggles and bindings.
+        bindings.append(office_binding)
+        _backup_config_toml(mem_home_canon, cfg_path)
+        cfg_text = _render_config_toml(
+            global_ro,
+            profile_ro,
+            bindings,
+            people_config=people_cfg,
+            digest_config=digest_cfg,
+        )
+        _atomic_write_text(cfg_path, cfg_text)
+        try:
+            validated_cfg = load_config(mem_home_canon)
+        except Exception as exc:
+            _atomic_write_bytes(cfg_path, prev_cfg_bytes)
+            if isinstance(exc, MemDockError):
+                raise
+            raise MemDockError(
+                ErrorCode.GUARD_FAILED,
+                f"Updated config.toml failed verification and was rolled back: {type(exc).__name__}.",
+            ) from exc
+
+        space_root = validated_cfg.resolve_space_root(_DEFAULT_OFFICE_SPACE_ID)
+        for layer_dir in _STANDARD_SPACE_DIRS:
+            (space_root / layer_dir).mkdir(parents=True, exist_ok=True)
+        binding = validated_cfg.get_space_binding(_DEFAULT_OFFICE_SPACE_ID)
+        return _office_space_result(
+            created=True,
+            config_bootstrapped=False,
+            cfg=validated_cfg,
+            binding=binding,
+            space_root=space_root,
+            cfg_path=cfg_path,
+        )
+
+
+def build_client_global_snippets(
+    memory_home: Path,
+    *,
+    client: str = "workbuddy",
+    mode: str = "office_rw",
+    space_id: str = "office",
+    lang: str = "zh",
+    python_exe: Path | None = None,
+) -> dict[str, Any]:
+    """Build copy-pasteable global MCP config snippets without modifying any global client files."""
+    if client not in VALID_CLIENTS:
+        raise MemDockError(
+            ErrorCode.INVALID_ARGUMENT,
+            f"Invalid client '{client}'. Expected one of: {', '.join(sorted(VALID_CLIENTS))}.",
+        )
+    if mode not in _VALID_GLOBAL_SNIPPET_MODES:
+        raise MemDockError(
+            ErrorCode.INVALID_ARGUMENT,
+            f"Invalid mode '{mode}'. Expected one of: {', '.join(_VALID_GLOBAL_SNIPPET_MODES)}.",
+        )
+    if lang not in VALID_LANGS:
+        raise MemDockError(
+            ErrorCode.INVALID_ARGUMENT,
+            f"Invalid lang '{lang}'. Expected one of: {', '.join(VALID_LANGS)}.",
+        )
+
+    mem_home_canon = canonical_path(memory_home)
+    target_info = _GLOBAL_CLIENT_TARGETS[client]
+    target_hint = str(target_info["target_path_hint"])
+    instructions = list(
+        target_info["instructions_zh" if lang == "zh" else "instructions_en"]
+    )
+
+    if mode == "hub_ro":
+        hub_res = build_hub_global_snippet(
+            mem_home_canon,
+            client=client,
+            hub_read_only=True,
+            lang=lang,
+            dry_run=True,
+        )
+        if python_exe is not None:
+            snippet_text, snippet_format = build_hub_snippet(
+                client=client,
+                memory_home=mem_home_canon,
+                allowed_spaces=hub_res["allowed_spaces"],
+                exclude_spaces=hub_res["exclude_spaces"],
+                hub_read_only=True,
+                python_exe=python_exe,
+            )
+            hub_res["snippet"] = snippet_text
+            hub_res["snippet_format"] = snippet_format
+        if lang == "zh":
+            hub_res["security_notes"] = [
+                "MemDock 绝不会自动修改你的全局客户端配置文件；请手动复制粘贴。",
+                "软边界提示：全局只读 Hub 在打开高保密团队仓库时依然可见。",
+                "处理高保密团队仓库时，建议使用独立 Hub 工作区，或通过 --exclude-spaces 排除敏感个人空间并保持宿主工具确认开启。",
+            ]
+        hub_res["mode"] = "hub_ro"
+        hub_res["space_id"] = space_id
+        hub_res["target_path_hint"] = target_hint
+        hub_res["instructions"] = instructions
+        hub_res["tier1_clients"] = list(TIER1_CLIENTS)
+        return hub_res
+
+    _validate_space_id(space_id, allow_legacy_reserved=False)
+    office_ws = mem_home_canon / "workspaces" / space_id.lower()
+    cfg_path = mem_home_canon / "config.toml"
+    if cfg_path.is_file():
+        cfg = load_config(mem_home_canon)
+        for existing in cfg.bindings:
+            if existing.space_id.lower() == space_id.lower():
+                office_ws = existing.workspace
+                break
+    office_ws_canon = canonical_path(office_ws)
+
+    py_bin = python_exe if python_exe is not None else resolve_python_executable()
+    server_name = f"memdock-{space_id.lower()}"
+    server_args = [
+        "-m",
+        "memdock.server",
+        "--memory-home",
+        str(mem_home_canon),
+        "--workspace",
+        str(office_ws_canon),
+        "--write-policy",
+        "ask_delete_only",
+    ]
+    if client == "codex":
+        snippet_text = _render_codex_server_section(server_name, py_bin, server_args)
+        snippet_format = "toml"
+    else:
+        snippet_obj = {
+            "mcpServers": {
+                server_name: {
+                    "command": str(py_bin),
+                    "args": server_args,
+                    "env": {"PYTHONUTF8": "1"},
+                }
+            }
+        }
+        snippet_text = json.dumps(snippet_obj, ensure_ascii=False, indent=2) + "\n"
+        snippet_format = "json"
+
+    security_notes = (
+        [
+            "全局可写办公片段适用于无项目纯聊天记录；处理高保密团队仓库时，请改用 hub_ro 只读模式或工作区专属绑定。",
+            "MemDock 绝不会自动修改你的全局客户端配置文件；请手动复制粘贴。",
+        ]
+        if lang == "zh"
+        else [
+            "The global writable office snippet is meant for non-project chat capture; for confidential team repositories, prefer hub_ro read-only mode or workspace-scoped bindings.",
+            "MemDock never modifies your global client configuration files; paste the snippet manually.",
+        ]
+    )
+
+    return {
+        "client": client,
+        "mode": "office_rw",
+        "space_id": space_id,
+        "server_name": server_name,
+        "workspace": str(office_ws_canon),
+        "snippet_format": snippet_format,
+        "snippet": snippet_text,
+        "target_path_hint": target_hint,
+        "instructions": instructions,
+        "security_notes": security_notes,
+        "tier1_clients": list(TIER1_CLIENTS),
+        "files_written": [],
     }
 
 

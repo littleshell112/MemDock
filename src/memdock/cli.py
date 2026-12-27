@@ -30,6 +30,7 @@ from memdock.bind import (
     bind_hub_workspace,
     bind_workspace,
     build_hub_global_snippet,
+    ensure_default_office_space,
 )
 from memdock.config import (
     RESERVED_NEW_SPACE_IDS,
@@ -89,6 +90,11 @@ def _build_init_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="memdock init",
         description="Initialize a MemDock space binding with out-of-the-box defaults.",
+    )
+    parser.add_argument(
+        "--office-default",
+        action="store_true",
+        help="Bootstrap or reuse the generic default personal office space (<memory_home>/workspaces/office).",
     )
     parser.add_argument(
         "--workspace",
@@ -608,6 +614,56 @@ def _handle_init(rest: list[str]) -> int:
     parser = _build_init_parser()
     args = parser.parse_args(rest)
     mem_home = resolve_memory_home(args.memory_home)
+    if args.office_default:
+        if args.workspace is not None or args.space_id is not None:
+            raise MemDockError(
+                ErrorCode.INVALID_ARGUMENT,
+                "--workspace and --space-id cannot be used with --office-default.",
+            )
+        office_res = ensure_default_office_space(mem_home, lang=args.lang)
+        next_steps = (
+            [
+                {
+                    "id": "paste_global_snippet",
+                    "text": "可在 WorkBuddy / Antigravity / Codex 全局配置中手动粘贴办公空间 MCP 片段（MemDock 不会自动修改全局配置文件）。",
+                },
+                {
+                    "id": "verify",
+                    "text": "运行 `memdock doctor --json` 核验配置与目录健康状态。",
+                },
+            ]
+            if args.lang == "zh"
+            else [
+                {
+                    "id": "paste_global_snippet",
+                    "text": "Paste the office space MCP snippet manually into your WorkBuddy / Antigravity / Codex global config (MemDock never edits global configs).",
+                },
+                {
+                    "id": "verify",
+                    "text": "Run `memdock doctor --json` to verify configuration and directory health.",
+                },
+            ]
+        )
+        status_label = "created" if office_res["created"] else "already_exists"
+        payload = {
+            "status": status_label,
+            **office_res,
+            "next_steps": next_steps,
+            "verify_command": "memdock doctor --json",
+        }
+        if args.json:
+            _emit_json(payload)
+        else:
+            lines = [
+                f"OFFICE_DEFAULT ({status_label}): {office_res['space_id']} -> {office_res['workspace']}",
+                f"SPACE_ROOT: {office_res['space_root']}",
+                f"CONFIG_BOOTSTRAPPED: {office_res['config_bootstrapped']}",
+            ]
+            for step in next_steps:
+                lines.append(f"NEXT: {step['text']}")
+            _emit_text("\n".join(lines) + "\n")
+        return 0
+
     workspace = _resolve_default_workspace(args.workspace)
     if not workspace.is_dir():
         raise MemDockError(
@@ -643,7 +699,7 @@ def _handle_init(rest: list[str]) -> int:
             "status": "needs_client",
             "space_id": space_id,
             "candidates": sorted(VALID_CLIENTS),
-            "hint": "No MCP client markers found in workspace. Re-run with --client <name> (e.g. codex, claude-code, cursor, antigravity, claude-desktop, generic).",
+            "hint": "No MCP client markers found in workspace. Re-run with --client <name> (e.g. workbuddy, antigravity, codex, claude-code, cursor, claude-desktop, generic).",
             "verify_command": "memdock doctor --json",
         }
         if args.json:

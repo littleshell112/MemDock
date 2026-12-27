@@ -82,6 +82,10 @@ memdock doctor --json
 
 `memdock ui`（别名：`memdock workbench`、`memdock-ui`）提供零依赖的本地可视化记忆工作台，**平时零常驻后台进程**：
 
+<p align="center">
+  <img alt="MemDock 本地轻量 Web 工作台（简体中文）：记忆与资料视图展示空间筛选、办公语义分类（进行中待办/重要结论/参考归档）、搜索与脱敏摘要、默认折叠的私密内容块、关联人脉芯片与右上角一键关闭工作台按钮" src="https://raw.githubusercontent.com/littleshell112/MemDock/main/docs/assets/workbench-zh.png" width="900">
+</p>
+
 - **一键打开、关页自停**：通过 `<MEMORY_HOME>/private/locks/workbench.json` 实现单实例复用，可选 `--install-shortcut` 生成跨平台桌面快捷方式（Windows `.vbs`、macOS `.command`、Linux `.desktop`）；内置 F5 刷新 8 秒宽限保护，全部标签页关闭或空闲超时后自动退出。
 - **5 个日常办公视图**：**总览与体检**（KPI、空库一键初始化默认办公空间、体检雷达、一键解锁/解冻、导出 `catalog.md`）、**记忆与资料**（办公语义 L0/L1/L2 视图、检索、结构化增改删与冲突处理）、**人脉通讯录**（联系人、别名/消歧、跨空间反链）、**摘要与画像**（可编辑 `active`/`periodic` 全局摘要 + 只读 `user_profile`）、**设置与恢复**（AI 写入只读开关、一等客户端全局粘贴片段、安装桌面快捷方式、回收站与含 `config/*.toml` 的备份恢复）。
 - **中文优先、完全离线**：默认简体中文界面（右上角一键切换 **EN** 与自动/亮色/暗色主题），**零外部 CDN**（静态资源全部随 wheel 打包并由 `importlib.resources` 读取）。

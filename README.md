@@ -83,6 +83,10 @@ memdock doctor --json
 
 `memdock ui` (aliases: `memdock workbench`, `memdock-ui`) opens a lightweight, zero-dependency local web UI for reviewing, searching, and editing your memory directly — with **zero background daemon** when closed:
 
+<p align="center">
+  <img alt="MemDock Local Web Workbench (English): Overview & Audit dashboard showing Spaces, Active To-Dos, Conclusions, Archives, People, Digests, Trash, Backups, Health & Locks diagnostics, Audit Radar, Spaces Overview, and one-click Stop Workbench button" src="https://raw.githubusercontent.com/littleshell112/MemDock/main/docs/assets/workbench-en.png" width="900">
+</p>
+
 - **One-click launch & auto-shutdown**: Single-instance reuse via `<MEMORY_HOME>/private/locks/workbench.json`, optional cross-platform desktop shortcut (`--install-shortcut`: Windows `.vbs`, macOS `.command`, Linux `.desktop`), F5-safe 8s tab-close grace period, and automatic exit when all tabs close or after idle timeout (no lingering tray process).
 - **5 office-ready views**: **Overview & Health** (KPIs, empty-home one-click onboarding, audit radar, unlock/unfreeze, `catalog.md` export), **Memories & Notes** (office-friendly L0/L1/L2 tabs, search, structured editing, version-conflict handling, soft-delete), **People** (contacts, aliases, disambiguation, cross-space backlinks), **Digest & Profile** (`active`/`periodic` digests + read-only `user_profile`), and **Settings & Recovery** (AI-only `read_only` toggles, Tier-1 copy-paste snippets, desktop shortcut install, trash & backup restore including `config/*.toml`).
 - **Chinese-first offline UI**: Instant **ZH / EN** language toggle, auto/light/dark themes, and **zero external CDN links** (100% bundled in the wheel via `importlib.resources`).

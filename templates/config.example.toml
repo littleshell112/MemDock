@@ -1,17 +1,26 @@
-# MemDock example configuration (V1.7 contract; backward-compatible with V1.3–V1.6)
+# MemDock example configuration (V1.8 contract; backward-compatible with V1.3–V1.7)
 # Copy this file to <MEMORY_HOME>/config.toml and replace placeholder paths.
 #
-# Double-gate write protection:
-#   Writing is allowed ONLY when BOTH top-level `read_only = false` AND the
+# Double-gate AI write protection (MCP):
+#   AI/MCP writing is allowed ONLY when BOTH top-level `read_only = false` AND the
 #   target `[profile]`, `[people]`, `[digest]`, or `[[bindings]]` entry has
 #   `read_only = false` (and the host enables verified per-call write approval).
 #   Writing to `people/` from a normal workspace also requires `people_access = "read_write"`.
+#   Note: Local human saves in the on-demand Web Workbench (`memdock ui`) bypass
+#   AI-only `read_only` gates while still enforcing `SECRET_DETECTED`, `FileLock`,
+#   `base_version` optimistic locking, pre-write backups, and recoverable trash.
 #
 # Storage modes:
 #   - `external` (default): cards live in <MEMORY_HOME>/spaces/<space_id>/ (zero Git pollution)
 #   - `in_repo`: cards live in <workspace>/<memory_subdir>/ (default ".memdock")
-#   Note: private/{locks,backups,trash}, people/, and user/{profile.md,digest/,catalog.md}
-#   ALWAYS remain external under <MEMORY_HOME>, even when storage_mode = "in_repo".
+#   Note: private/{locks,backups,trash} (incl. workbench.json), people/, and
+#   user/{profile.md,digest/,catalog.md} ALWAYS remain external under <MEMORY_HOME>,
+#   even when storage_mode = "in_repo".
+#
+# Quick personal office setup (no Git repo required):
+#   Run `memdock init --office-default` (or click the onboarding button in `memdock ui`)
+#   to create `<MEMORY_HOME>/workspaces/office` (`space_id = "office"`, `preset = "office-daily"`,
+#   `people_access = "read_write"`).
 
 read_only = true
 
@@ -28,25 +37,28 @@ read_only = true
 [digest]
 read_only = true
 
-# Example 1: Team Git repo using external storage (default)
+# Example 1: Daily office / team workspace using external storage (default) & WorkBuddy
 [[bindings]]
 workspace = "<WORK_WORKSPACE_ROOT>"
 space_id = "work"
 read_only = true
 storage_mode = "external"
-preset = "work-projects"
-client = "claude-code"
+preset = "office-daily"
+client = "workbuddy"
+# Supported Tier-1 clients: "workbuddy", "antigravity", "codex"
+# Compatibility clients: "claude-code", "cursor", "claude-desktop", "generic"
+# Built-in presets: "general", "office-daily", "work-projects", "personal-life", "investing"
 # Optional: bind multiple clients to the same workspace (first entry matches `client`)
-# clients = ["claude-code", "cursor"]
+# clients = ["workbuddy", "codex"]
 # Optional workspace access to external people/ store: "none" (default), "read_only", or "read_write"
-# people_access = "none"
+# people_access = "read_only"
 # Optional attached read-only Hub client(s) & space scope (managed by `memdock hub --attach`):
-# hub_clients = ["claude-code"]
+# hub_clients = ["workbuddy"]
 # hub_allowed_spaces = ["*"]
 # hub_exclude_spaces = []
 # Optional space-specific writable frontmatter fields (expanded automatically from preset at init/bind time):
-# allowed_extra_fields = ["project", "scope_type", "scope_id", "project_id", "owner", "review_due", "fact_status", "evidence_status", "authority", "closed_at", "closure_evidence", "support_trigger", "superseded_by"]
-# Optional fail-closed external guard command:
+# allowed_extra_fields = ["topic", "owner", "review_due", "source"]
+# Optional fail-closed external guard command (for structured work-projects spaces):
 # guard_command = ["python", "<MEMORY_HOME>/guards/work_l0_guard.py"]
 # guard_timeout_seconds = 10
 

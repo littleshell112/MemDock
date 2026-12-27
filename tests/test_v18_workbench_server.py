@@ -230,20 +230,50 @@ def test_rejects_cross_site_origin_and_sec_fetch_site_on_writes(tmp_path: Path) 
     _wait_for_no_workbench_threads()
 
 
-def test_static_routes_missing_package_and_traversal_return_404(tmp_path: Path) -> None:
+def test_static_routes_missing_package_and_traversal_return_404(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import importlib.resources as importlib_resources
+
+    real_files = importlib_resources.files
+
+    def _missing_static_files(package: Any) -> Any:
+        if package == "memdock.workbench.static":
+            raise ModuleNotFoundError("No module named 'memdock.workbench.static'")
+        return real_files(package)
+
     server = WorkbenchServer(tmp_path, auto_shutdown=False)
     server.start_in_background()
     try:
+        # Real static package is present and serves GET / with strict security headers.
+        status_ok, headers_ok, raw_ok = _request(server.port, "GET", "/")
+        assert status_ok == 200
+        _assert_security_headers(headers_ok)
+        assert headers_ok.get("Content-Type") == "text/html; charset=utf-8"
+        assert raw_ok and not raw_ok.startswith(b"\xef\xbb\xbf")
+
+        # Traversal and non-allowlisted static paths always return 404.
         for path in (
-            "/",
-            "/static/index.html",
-            "/static/styles.css",
-            "/static/app.js",
             "/static/../secret",
             "/static/%2e%2e/secret",
             "/static/__init__.py",
             "/static/unknown.js",
             "/static/sub/app.js",
+        ):
+            status, headers, raw = _request(server.port, "GET", path)
+            assert status == 404, f"Expected 404 for {path}, got {status}"
+            _assert_security_headers(headers)
+            payload = json.loads(raw.decode("utf-8"))
+            assert payload["error"]["code"] == "NOT_FOUND"
+
+        # Missing static package sub-case still fails cleanly with 404.
+        monkeypatch.setattr(importlib_resources, "files", _missing_static_files)
+        for path in (
+            "/",
+            "/static/index.html",
+            "/static/styles.css",
+            "/static/app.js",
         ):
             status, headers, raw = _request(server.port, "GET", path)
             assert status == 404, f"Expected 404 for {path}, got {status}"

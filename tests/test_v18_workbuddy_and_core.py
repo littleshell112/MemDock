@@ -1503,3 +1503,143 @@ def test_config_settings_workbuddy_bind_attach_and_lock_discipline(
     lock_events.clear()
     restore_backup(mem_home, upd["backup_file"], target_kind="config", force=True)
     assert ("config.lock", 1) in lock_events
+
+
+def test_config_settings_missing_write_policy_preserves_multi_client_repair_command(
+    tmp_path: Path,
+) -> None:
+    mem_home = tmp_path / "memory_home"
+    ws = tmp_path / "ws_multi"
+    ws.mkdir()
+
+    bind_workspace(
+        mem_home,
+        ws,
+        "multi",
+        clients=["claude-code", "codex"],
+        read_only=True,
+        write_policy="ask_delete_only",
+    )
+    attach_hub_to_workspace(mem_home, ws, allowed_spaces=["multi"])
+
+    upd = update_config_settings(mem_home, space_read_only={"multi": False})
+    missing = upd["missing_write_policy_bindings"]
+    assert len(missing) == 2
+    assert {item["client"] for item in missing} == {"claude-code", "codex"}
+    for item in missing:
+        assert "--client claude-code,codex" in item["repair_command"]
+        assert "--allow-update" in item["repair_command"]
+
+
+def test_attach_hub_reconciles_against_locked_config_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mem_home = tmp_path / "memory_home"
+    ws = tmp_path / "ws_race"
+    ws.mkdir()
+    ws_other = tmp_path / "ws_other"
+    ws_other.mkdir()
+
+    bind_workspace(
+        mem_home,
+        ws,
+        "proj",
+        client="workbuddy",
+        read_only=False,
+        write_policy="ask_delete_only",
+    )
+    bind_workspace(
+        mem_home,
+        ws_other,
+        "other",
+        client="workbuddy",
+        read_only=True,
+    )
+
+    real_lock = bind_mod.FileLock
+    real_apply = bind_mod.apply_attached_hub_adapter
+    observed_space_ids: list[str] = []
+
+    def _spy_apply(**kwargs):
+        observed_space_ids.append(kwargs["space_id"])
+        return real_apply(**kwargs)
+
+    monkeypatch.setattr(bind_mod, "apply_attached_hub_adapter", _spy_apply)
+
+    cfg_path = mem_home / "config.toml"
+    mutated_once = False
+    mutation_payload = ""
+
+    class _MutatingLock:
+        def __init__(self, lock_path: Path, *args, **kwargs):
+            self._inner = real_lock(lock_path, *args, **kwargs)
+
+        def __enter__(self):
+            nonlocal mutated_once
+            self._inner.__enter__()
+            if not mutated_once and mutation_payload:
+                mutated_once = True
+                cfg_path.write_text(mutation_payload, encoding="utf-8", newline="\n")
+            return self._inner
+
+        def __exit__(self, exc_type, exc, tb):
+            return self._inner.__exit__(exc_type, exc, tb)
+
+    monkeypatch.setattr(bind_mod, "FileLock", _MutatingLock)
+
+    # Case A: concurrent update adds codex (already hub-attached) and renames space_id before lock.
+    mutation_payload = (
+        "read_only = false\n\n"
+        "[profile]\nread_only = true\n\n"
+        "[[bindings]]\n"
+        f"workspace = {_toml_str(str(canonical_path(ws)))}\n"
+        'space_id = "proj-renamed"\n'
+        "read_only = false\n"
+        'client = "workbuddy"\n'
+        'clients = ["workbuddy", "codex"]\n'
+        'hub_clients = ["codex"]\n\n'
+        "[[bindings]]\n"
+        f"workspace = {_toml_str(str(canonical_path(ws_other)))}\n"
+        'space_id = "other"\n'
+        "read_only = true\n"
+        'client = "workbuddy"\n'
+    )
+    res = attach_hub_to_workspace(mem_home, ws)
+    assert res["space_id"] == "proj-renamed"
+    assert res["hub_clients"] == ["codex", "workbuddy"]
+    assert set(res["server_names"].keys()) == {"codex", "workbuddy"}
+    assert observed_space_ids == ["proj-renamed", "proj-renamed"]
+
+    # Case B: concurrent update renames space_id to "hub" with antigravity client -> collision guard fires under lock.
+    mutated_once = False
+    mutation_payload = (
+        "read_only = false\n\n"
+        "[profile]\nread_only = true\n\n"
+        "[[bindings]]\n"
+        f"workspace = {_toml_str(str(canonical_path(ws)))}\n"
+        'space_id = "hub"\n'
+        "read_only = false\n"
+        'client = "antigravity"\n'
+        'clients = ["antigravity", "workbuddy"]\n'
+    )
+    with pytest.raises(MemDockError) as exc_hub:
+        attach_hub_to_workspace(mem_home, ws, client="antigravity")
+    assert exc_hub.value.code == ErrorCode.INVALID_ARGUMENT.value
+    assert "collision" in exc_hub.value.message
+    assert cfg_path.read_text(encoding="utf-8") == mutation_payload
+
+    # Case C: concurrent update removes allowed space "other" -> SPACE_UNBOUND under lock.
+    mutated_once = False
+    mutation_payload = (
+        "read_only = false\n\n"
+        "[profile]\nread_only = true\n\n"
+        "[[bindings]]\n"
+        f"workspace = {_toml_str(str(canonical_path(ws)))}\n"
+        'space_id = "proj-renamed"\n'
+        "read_only = false\n"
+        'client = "workbuddy"\n'
+    )
+    with pytest.raises(MemDockError) as exc_unbound:
+        attach_hub_to_workspace(mem_home, ws, client="workbuddy", allowed_spaces=["other"])
+    assert exc_unbound.value.code == ErrorCode.SPACE_UNBOUND.value
+    assert cfg_path.read_text(encoding="utf-8") == mutation_payload

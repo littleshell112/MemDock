@@ -979,6 +979,65 @@ def bind_hub_workspace(
     }
 
 
+def _resolve_attach_targets(
+    binding: SpaceBinding,
+    client: str | None,
+) -> tuple[list[str], list[str]]:
+    current_clients = list(binding.clients or (binding.client,))
+    if client is not None:
+        requested: list[str] = []
+        for raw_part in client.split(","):
+            tok = raw_part.strip().lower()
+            if not tok:
+                continue
+            if tok not in VALID_CLIENTS:
+                raise MemDockError(
+                    ErrorCode.INVALID_ARGUMENT,
+                    f"Invalid client '{tok}'. Expected one of: {', '.join(sorted(VALID_CLIENTS))}.",
+                )
+            if tok not in _ATTACHABLE_CLIENTS:
+                raise MemDockError(
+                    ErrorCode.INVALID_ARGUMENT,
+                    f"Client '{tok}' has no workspace config files and cannot be used with --attach; use --global-snippet instead.",
+                )
+            if tok not in current_clients:
+                raise MemDockError(
+                    ErrorCode.INVALID_ARGUMENT,
+                    f"Client '{tok}' is not bound for workspace '{binding.space_id}' (bound clients: {', '.join(current_clients)}).",
+                )
+            if tok not in requested:
+                requested.append(tok)
+        if not requested:
+            raise MemDockError(
+                ErrorCode.INVALID_ARGUMENT,
+                "Client list for --attach cannot be empty.",
+            )
+        target_clients = requested
+    else:
+        target_clients = [c for c in current_clients if c in _ATTACHABLE_CLIENTS]
+        if not target_clients:
+            raise MemDockError(
+                ErrorCode.INVALID_ARGUMENT,
+                f"Workspace '{binding.space_id}' has no attachable clients (bound clients: {', '.join(current_clients)}); claude-desktop and generic do not support --attach.",
+            )
+
+    merged_hub_clients: list[str] = []
+    for c_item in (*binding.hub_clients, *target_clients):
+        if (
+            c_item in current_clients
+            and c_item in _ATTACHABLE_CLIENTS
+            and c_item not in merged_hub_clients
+        ):
+            merged_hub_clients.append(c_item)
+
+    if "antigravity" in merged_hub_clients and binding.space_id.lower() == "hub":
+        raise MemDockError(
+            ErrorCode.INVALID_ARGUMENT,
+            "Cannot attach Antigravity Hub server to a workspace with space_id 'hub' due to server_key collision.",
+        )
+    return target_clients, merged_hub_clients
+
+
 def attach_hub_to_workspace(
     memory_home: Path,
     workspace: Path,
@@ -1008,67 +1067,15 @@ def attach_hub_to_workspace(
     mem_home_canon = canonical_path(memory_home)
     ws_canon = canonical_path(workspace)
     ws_key = canonical_key(ws_canon)
-
-    cfg = load_config(mem_home_canon)
-    binding = cfg.resolve_workspace(ws_canon)
-    if eff_allowed != ["*"]:
-        for sid in eff_allowed:
-            cfg.get_space_binding(sid)
-
-    binding_clients = list(binding.clients or (binding.client,))
-    if client is not None:
-        requested: list[str] = []
-        for raw_part in client.split(","):
-            tok = raw_part.strip().lower()
-            if not tok:
-                continue
-            if tok not in VALID_CLIENTS:
-                raise MemDockError(
-                    ErrorCode.INVALID_ARGUMENT,
-                    f"Invalid client '{tok}'. Expected one of: {', '.join(sorted(VALID_CLIENTS))}.",
-                )
-            if tok not in _ATTACHABLE_CLIENTS:
-                raise MemDockError(
-                    ErrorCode.INVALID_ARGUMENT,
-                    f"Client '{tok}' has no workspace config files and cannot be used with --attach; use --global-snippet instead.",
-                )
-            if tok not in binding_clients:
-                raise MemDockError(
-                    ErrorCode.INVALID_ARGUMENT,
-                    f"Client '{tok}' is not bound for workspace '{binding.space_id}' (bound clients: {', '.join(binding_clients)}).",
-                )
-            if tok not in requested:
-                requested.append(tok)
-        if not requested:
-            raise MemDockError(
-                ErrorCode.INVALID_ARGUMENT,
-                "Client list for --attach cannot be empty.",
-            )
-        target_clients = requested
-    else:
-        target_clients = [c for c in binding_clients if c in _ATTACHABLE_CLIENTS]
-        if not target_clients:
-            raise MemDockError(
-                ErrorCode.INVALID_ARGUMENT,
-                f"Workspace '{binding.space_id}' has no attachable clients (bound clients: {', '.join(binding_clients)}); claude-desktop and generic do not support --attach.",
-            )
-
-    merged_hub_clients: list[str] = []
-    for c_item in (*binding.hub_clients, *target_clients):
-        if (
-            c_item in binding_clients
-            and c_item in _ATTACHABLE_CLIENTS
-            and c_item not in merged_hub_clients
-        ):
-            merged_hub_clients.append(c_item)
-
-    if "antigravity" in merged_hub_clients and binding.space_id.lower() == "hub":
-        raise MemDockError(
-            ErrorCode.INVALID_ARGUMENT,
-            "Cannot attach Antigravity Hub server to a workspace with space_id 'hub' due to server_key collision.",
-        )
+    cfg_path = mem_home_canon / "config.toml"
 
     if dry_run:
+        cfg = load_config(mem_home_canon)
+        binding = cfg.resolve_workspace(ws_canon)
+        if eff_allowed != ["*"]:
+            for sid in eff_allowed:
+                cfg.get_space_binding(sid)
+        target_clients, merged_hub_clients = _resolve_attach_targets(binding, client)
         return {
             "status": "dry_run",
             "mode": "hub",
@@ -1083,7 +1090,12 @@ def attach_hub_to_workspace(
             "files_written": [],
         }
 
-    cfg_path = mem_home_canon / "config.toml"
+    if not cfg_path.is_file():
+        raise MemDockError(
+            ErrorCode.SPACE_UNBOUND,
+            "Configuration file config.toml not found.",
+        )
+
     eff_git_exclude = True if git_exclude is None else bool(git_exclude)
     files_written: list[Path] = []
     notes: list[str] = []
@@ -1091,6 +1103,14 @@ def attach_hub_to_workspace(
     any_git_exclude = False
 
     with FileLock(_config_lock_path(mem_home_canon)):
+        cfg = load_config(mem_home_canon)
+        binding = cfg.resolve_workspace(ws_canon)
+        if eff_allowed != ["*"]:
+            for sid in eff_allowed:
+                cfg.get_space_binding(sid)
+        target_clients, merged_hub_clients = _resolve_attach_targets(binding, client)
+        current_space_id = binding.space_id
+
         (
             global_ro,
             profile_ro,
@@ -1111,22 +1131,6 @@ def attach_hub_to_workspace(
                 ErrorCode.SPACE_UNBOUND,
                 "Workspace is not bound in config.toml.",
             )
-
-        existing_raw_hub_clients = raw_bindings[updated_idx].get("hub_clients")
-        reconciled_hub_clients: list[str] = []
-        raw_sources: list[Any] = []
-        if isinstance(existing_raw_hub_clients, list):
-            raw_sources.extend(existing_raw_hub_clients)
-        raw_sources.extend(target_clients)
-        for c_item in raw_sources:
-            c_str = str(c_item)
-            if (
-                c_str in binding_clients
-                and c_str in _ATTACHABLE_CLIENTS
-                and c_str not in reconciled_hub_clients
-            ):
-                reconciled_hub_clients.append(c_str)
-        merged_hub_clients = reconciled_hub_clients
 
         raw_bindings[updated_idx]["hub_clients"] = list(merged_hub_clients)
         raw_bindings[updated_idx]["hub_allowed_spaces"] = list(eff_allowed)
@@ -1159,7 +1163,7 @@ def attach_hub_to_workspace(
                     client=target_c,
                     workspace=ws_canon,
                     memory_home=mem_home_canon,
-                    space_id=binding.space_id,
+                    space_id=current_space_id,
                     allowed_spaces=eff_allowed,
                     exclude_spaces=eff_exclude,
                     git_exclude=eff_git_exclude,
@@ -1177,7 +1181,7 @@ def attach_hub_to_workspace(
         "status": "attached",
         "mode": "hub",
         "hub_mode": "attach",
-        "space_id": binding.space_id,
+        "space_id": current_space_id,
         "workspace": str(ws_canon),
         "config_path": str(cfg_path),
         "hub_clients": merged_hub_clients,
@@ -1480,6 +1484,7 @@ def _build_write_policy_repair_command(
     memory_home: Path,
     client: str,
 ) -> str:
+    all_clients = ",".join(binding.clients or (client,))
     parts = [
         "memdock",
         "init",
@@ -1490,7 +1495,7 @@ def _build_write_policy_repair_command(
         "--memory-home",
         str(memory_home),
         "--client",
-        client,
+        all_clients,
         "--storage",
         binding.storage_mode,
         "--preset",

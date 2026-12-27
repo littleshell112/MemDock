@@ -21,6 +21,7 @@ from memdock import overview as overview_mod
 from memdock import server as server_mod
 from memdock.adapters import (
     VALID_LANGS,
+    _resolve_workbuddy_mcp_path,
     default_server_name,
     resolve_python_executable,
 )
@@ -426,7 +427,15 @@ def _detect_workspace_clients(workspace: Path) -> list[str]:
         detected.append("codex")
     if (workspace / ".cursor").exists():
         detected.append("cursor")
-    if (workspace / ".mcp.json").exists() or (workspace / "CLAUDE.md").exists():
+    has_workbuddy_marker = (
+        (workspace / ".codebuddy").exists()
+        or (workspace / "CODEBUDDY.md").exists()
+    )
+    if has_workbuddy_marker:
+        detected.append("workbuddy")
+    if (workspace / "CLAUDE.md").exists() or (
+        (workspace / ".mcp.json").exists() and not has_workbuddy_marker
+    ):
         detected.append("claude-code")
     return detected
 
@@ -468,7 +477,11 @@ def _relativize_path(path: Path, workspace: Path, memory_home: Path) -> str:
         return p_canon.name
 
 
-def _planned_client_files(client: str, space_id: str) -> list[str]:
+def _planned_client_files(
+    client: str,
+    space_id: str,
+    workspace: Path | None = None,
+) -> list[str]:
     slug = space_id.lower()
     if client == "antigravity":
         base = f".agents/plugins/memory-hub-{slug}"
@@ -481,6 +494,13 @@ def _planned_client_files(client: str, space_id: str) -> list[str]:
         ]
     if client == "codex":
         return [".codex/config.toml", ".codex/memdock-rules.md"]
+    if client == "workbuddy":
+        mcp_rel = (
+            _resolve_workbuddy_mcp_path(workspace)[1]
+            if workspace is not None
+            else ".mcp.json"
+        )
+        return [mcp_rel, ".codebuddy/rules/memdock.md"]
     if client == "claude-code":
         return [".mcp.json", ".memdock-rules.md"]
     if client == "cursor":
@@ -658,7 +678,7 @@ def _handle_init(rest: list[str]) -> int:
     if args.dry_run:
         planned: list[str] = ["<memory_home>/config.toml"]
         for c in clients:
-            planned.extend(_planned_client_files(c, space_id))
+            planned.extend(_planned_client_files(c, space_id, workspace=ws_canon))
         if args.link_rules:
             if "codex" in clients:
                 planned.append("AGENTS.md")
@@ -695,7 +715,7 @@ def _handle_init(rest: list[str]) -> int:
     all_client_files_present = all(
         (ws_canon / rel).is_file()
         for c in clients
-        for rel in _planned_client_files(c, space_id)
+        for rel in _planned_client_files(c, space_id, workspace=ws_canon)
     )
     existing_clients: list[str] = []
     if existing_match is not None:

@@ -2,10 +2,26 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import re
 
+import pytest
+
+from memdock.adapters import (
+    _resolve_workbuddy_mcp_path,
+    apply_attached_hub_adapter,
+    apply_client_adapter,
+    apply_standalone_hub_adapter,
+    build_hub_snippet,
+    default_server_name,
+    inspect_binding_write_policy,
+    verify_client_alignment,
+)
+from memdock.bind import build_hub_global_snippet
+from memdock.cli import _detect_workspace_clients, _planned_client_files, main as cli_main
 from memdock.config import (
+    SpaceBinding,
     TIER1_CLIENTS,
     VALID_CLIENTS,
     canonical_path,
@@ -92,3 +108,405 @@ def test_office_daily_preset_definition() -> None:
     assert en_text.isascii()
     assert zh_text
     assert re.search(r"[\u4e00-\u9fff]", zh_text) is not None
+
+
+def _make_binding(
+    ws: Path,
+    space_id: str,
+    client: str,
+    *,
+    read_only: bool = True,
+    hub_clients: tuple[str, ...] = (),
+) -> SpaceBinding:
+    return SpaceBinding(
+        workspace=canonical_path(ws),
+        space_id=space_id,
+        read_only=read_only,
+        storage_mode="external",
+        memory_subdir=None,
+        preset="office-daily",
+        client=client,
+        clients=(client,),
+        people_access="none",
+        hub_clients=hub_clients,
+        hub_allowed_spaces=None,
+        hub_exclude_spaces=(),
+        allowed_extra_fields=(),
+        guard_command=None,
+        guard_timeout_seconds=10,
+    )
+
+
+def test_workbuddy_adapter_default_mcp_json_rules_and_exclude(tmp_path: Path) -> None:
+    mem_home = tmp_path / "memory_home"
+    ws = tmp_path / "wb_repo"
+    (ws / ".git" / "info").mkdir(parents=True)
+    (ws / ".mcp.json").write_text(
+        json.dumps({"mcpServers": {"existing": {"command": "echo", "args": ["hi"]}}}),
+        encoding="utf-8",
+    )
+
+    server_name = default_server_name("office", "workbuddy")
+    assert server_name == "memdock-office"
+    res = apply_client_adapter(
+        client="workbuddy",
+        workspace=ws,
+        memory_home=mem_home,
+        space_id="office",
+        server_name=server_name,
+        write_policy="ask_delete_only",
+        read_only=False,
+        storage_mode="external",
+        memory_subdir=None,
+        preset=get_preset("office-daily"),
+        git_exclude=True,
+    )
+    assert res.client == "workbuddy"
+    assert res.server_name == server_name
+    assert res.git_exclude_updated is True
+    assert res.snippet is None
+    assert not (ws / ".codebuddy" / "mcp.json").exists()
+
+    mcp_data = json.loads((ws / ".mcp.json").read_text(encoding="utf-8"))
+    assert mcp_data["mcpServers"]["existing"] == {"command": "echo", "args": ["hi"]}
+    srv = mcp_data["mcpServers"][server_name]
+    assert srv["args"][:2] == ["-m", "memdock.server"]
+    assert "--write-policy" in srv["args"]
+    assert srv["env"] == {"PYTHONUTF8": "1"}
+
+    rules_path = ws / ".codebuddy" / "rules" / "memdock.md"
+    assert rules_path.is_file()
+    rules_text = rules_path.read_text(encoding="utf-8")
+    assert rules_text.startswith("---\n")
+    assert "description:" in rules_text
+    assert "alwaysApply: true" in rules_text
+    assert "enabled: true" in rules_text
+    assert server_name in rules_text
+
+    exclude_lines = [
+        line.strip()
+        for line in (ws / ".git" / "info" / "exclude").read_text(encoding="utf-8").splitlines()
+    ]
+    assert ".mcp.json" in exclude_lines
+    assert ".codebuddy/rules/memdock.md" in exclude_lines
+    assert ".codebuddy/" not in exclude_lines
+    assert ".codebuddy" not in exclude_lines
+
+    binding = _make_binding(ws, "office", "workbuddy", read_only=False)
+    assert (
+        verify_client_alignment(
+            binding=binding,
+            memory_home=mem_home,
+            server_name=server_name,
+            client="workbuddy",
+        )
+        == []
+    )
+
+    rules_path.unlink()
+    issues = verify_client_alignment(
+        binding=binding,
+        memory_home=mem_home,
+        server_name=server_name,
+        client="workbuddy",
+    )
+    assert "missing_rules_file" in issues
+
+
+def test_workbuddy_nested_codebuddy_mcp_json_precedence_and_attached_hub(
+    tmp_path: Path,
+) -> None:
+    mem_home = tmp_path / "memory_home"
+    ws = tmp_path / "wb_nested"
+    (ws / ".git" / "info").mkdir(parents=True)
+    nested_mcp = ws / ".codebuddy" / "mcp.json"
+    nested_mcp.parent.mkdir(parents=True)
+    nested_mcp.write_text(
+        json.dumps({"mcpServers": {"keep_me": {"command": "node", "args": ["a.js"]}}}),
+        encoding="utf-8",
+    )
+
+    resolved_path, resolved_rel = _resolve_workbuddy_mcp_path(ws)
+    assert resolved_path == nested_mcp
+    assert resolved_rel == ".codebuddy/mcp.json"
+
+    server_name = default_server_name("proj-wb", "workbuddy")
+    apply_client_adapter(
+        client="workbuddy",
+        workspace=ws,
+        memory_home=mem_home,
+        space_id="proj-wb",
+        server_name=server_name,
+        write_policy="ask_delete_only",
+        read_only=False,
+        storage_mode="external",
+        memory_subdir=None,
+        preset=get_preset("office-daily"),
+        git_exclude=True,
+    )
+    assert not (ws / ".mcp.json").exists()
+    data = json.loads(nested_mcp.read_text(encoding="utf-8"))
+    assert "keep_me" in data["mcpServers"]
+    assert server_name in data["mcpServers"]
+
+    hub_res = apply_attached_hub_adapter(
+        client="workbuddy",
+        workspace=ws,
+        memory_home=mem_home,
+        space_id="proj-wb",
+        allowed_spaces=["proj-wb"],
+        git_exclude=True,
+    )
+    assert hub_res.server_name == "memdock-hub"
+    assert not (ws / ".mcp.json").exists()
+    assert not (ws / ".cursor").exists()
+    data_after = json.loads(nested_mcp.read_text(encoding="utf-8"))
+    assert "keep_me" in data_after["mcpServers"]
+    assert server_name in data_after["mcpServers"]
+    assert "--hub-read-only" in data_after["mcpServers"]["memdock-hub"]["args"]
+
+    exclude_lines = [
+        line.strip()
+        for line in (ws / ".git" / "info" / "exclude").read_text(encoding="utf-8").splitlines()
+    ]
+    assert ".codebuddy/mcp.json" in exclude_lines
+    assert ".codebuddy/rules/memdock.md" in exclude_lines
+    assert ".codebuddy/" not in exclude_lines
+    assert ".codebuddy" not in exclude_lines
+
+    binding = _make_binding(
+        ws, "proj-wb", "workbuddy", read_only=False, hub_clients=("workbuddy",)
+    )
+    assert (
+        verify_client_alignment(
+            binding=binding,
+            memory_home=mem_home,
+            server_name=server_name,
+            client="workbuddy",
+            attached_hub={
+                "allowed_spaces": ["proj-wb"],
+                "exclude_spaces": [],
+                "hub_read_only": True,
+            },
+        )
+        == []
+    )
+    assert inspect_binding_write_policy(binding, mem_home) == {
+        "client": "workbuddy",
+        "checked": True,
+        "has_write_policy": True,
+        "write_policy": "ask_delete_only",
+        "config_rel_path": ".codebuddy/mcp.json",
+    }
+
+    # Root .mcp.json takes precedence when both files exist.
+    root_mcp = ws / ".mcp.json"
+    root_mcp.write_text('{"mcpServers": {}}', encoding="utf-8")
+    p_both, rel_both = _resolve_workbuddy_mcp_path(ws)
+    assert p_both == root_mcp
+    assert rel_both == ".mcp.json"
+
+
+def test_workbuddy_standalone_hub_and_global_snippet_no_home_mutation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_home = tmp_path / "fake_home"
+    fake_home.mkdir()
+    monkeypatch.setenv("HOME", str(fake_home))
+    monkeypatch.setenv("USERPROFILE", str(fake_home))
+
+    mem_home = tmp_path / "memory_home"
+    ws = tmp_path / "wb_hub"
+    (ws / ".git" / "info").mkdir(parents=True)
+
+    res = apply_standalone_hub_adapter(
+        client="workbuddy",
+        workspace=ws,
+        memory_home=mem_home,
+        allowed_spaces=["*"],
+        write_policy="ask_all",
+        hub_read_only=False,
+        git_exclude=True,
+    )
+    assert res.server_name == "memdock-hub"
+    assert (ws / ".mcp.json").is_file()
+    hub_rules = ws / ".codebuddy" / "rules" / "memdock-hub.md"
+    assert hub_rules.is_file()
+    hub_rules_text = hub_rules.read_text(encoding="utf-8")
+    assert "alwaysApply: true" in hub_rules_text
+    assert "enabled: true" in hub_rules_text
+    assert "Dream Workflow" in hub_rules_text
+
+    exclude_lines = [
+        line.strip()
+        for line in (ws / ".git" / "info" / "exclude").read_text(encoding="utf-8").splitlines()
+    ]
+    assert ".mcp.json" in exclude_lines
+    assert ".codebuddy/rules/memdock-hub.md" in exclude_lines
+    assert ".codebuddy/" not in exclude_lines
+
+    snippet_text, fmt = build_hub_snippet(
+        client="workbuddy",
+        memory_home=mem_home,
+        hub_read_only=True,
+    )
+    assert fmt == "json"
+    parsed_snippet = json.loads(snippet_text)
+    assert "--hub-read-only" in parsed_snippet["mcpServers"]["memdock-hub"]["args"]
+
+    global_res = build_hub_global_snippet(
+        mem_home,
+        client="workbuddy",
+        hub_read_only=True,
+    )
+    assert global_res["client"] == "workbuddy"
+    assert global_res["snippet_format"] == "json"
+    assert "memdock-hub" in json.loads(global_res["snippet"])["mcpServers"]
+    assert not (fake_home / ".codebuddy").exists()
+
+
+def test_detect_workspace_clients_workbuddy_disambiguation_and_planned_files(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ws_dir_marker = tmp_path / "ws_codebuddy_dir"
+    (ws_dir_marker / ".codebuddy").mkdir(parents=True)
+    (ws_dir_marker / ".mcp.json").write_text("{}", encoding="utf-8")
+    assert _detect_workspace_clients(ws_dir_marker) == ["workbuddy"]
+
+    ws_md_marker = tmp_path / "ws_codebuddy_md"
+    ws_md_marker.mkdir()
+    (ws_md_marker / "CODEBUDDY.md").write_text("# guide\n", encoding="utf-8")
+    (ws_md_marker / ".mcp.json").write_text("{}", encoding="utf-8")
+    assert _detect_workspace_clients(ws_md_marker) == ["workbuddy"]
+
+    ws_cc_only = tmp_path / "ws_cc_only"
+    ws_cc_only.mkdir()
+    (ws_cc_only / ".mcp.json").write_text("{}", encoding="utf-8")
+    assert _detect_workspace_clients(ws_cc_only) == ["claude-code"]
+
+    ws_both = tmp_path / "ws_both"
+    (ws_both / ".codebuddy").mkdir(parents=True)
+    (ws_both / "CLAUDE.md").write_text("# claude\n", encoding="utf-8")
+    assert _detect_workspace_clients(ws_both) == ["workbuddy", "claude-code"]
+
+    assert _planned_client_files("workbuddy", "office") == [
+        ".mcp.json",
+        ".codebuddy/rules/memdock.md",
+    ]
+    ws_nested = tmp_path / "ws_nested_plan"
+    (ws_nested / ".codebuddy").mkdir(parents=True)
+    (ws_nested / ".codebuddy" / "mcp.json").write_text("{}", encoding="utf-8")
+    assert _planned_client_files("workbuddy", "office", workspace=ws_nested) == [
+        ".codebuddy/mcp.json",
+        ".codebuddy/rules/memdock.md",
+    ]
+
+    mem_home = tmp_path / "mh_cli"
+    rc = cli_main(
+        [
+            "init",
+            "--workspace",
+            str(ws_nested),
+            "--space-id",
+            "office",
+            "--memory-home",
+            str(mem_home),
+            "--dry-run",
+            "--allow-ephemeral",
+            "--json",
+        ]
+    )
+    assert rc == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["clients"] == ["workbuddy"]
+    assert ".codebuddy/mcp.json" in payload["planned_files"]
+    assert ".codebuddy/rules/memdock.md" in payload["planned_files"]
+
+
+@pytest.mark.parametrize("client", ["antigravity", "codex", "workbuddy", "claude-code", "cursor"])
+def test_inspect_binding_write_policy_across_file_clients(
+    tmp_path: Path, client: str
+) -> None:
+    mem_home = tmp_path / "memory_home"
+    ws_ro = tmp_path / f"ws_{client}_ro"
+    ws_rw = tmp_path / f"ws_{client}_rw"
+    ws_ro.mkdir()
+    ws_rw.mkdir()
+
+    space_id = f"sp-{client}"
+    apply_client_adapter(
+        client=client,
+        workspace=ws_ro,
+        memory_home=mem_home,
+        space_id=space_id,
+        server_name=default_server_name(space_id, client),
+        write_policy="ask_delete_only",
+        read_only=True,
+        storage_mode="external",
+        memory_subdir=None,
+        preset=get_preset("office-daily"),
+        git_exclude=False,
+    )
+    info_ro = inspect_binding_write_policy(
+        _make_binding(ws_ro, space_id, client, read_only=True),
+        mem_home,
+    )
+    assert info_ro["client"] == client
+    assert info_ro["checked"] is True
+    assert info_ro["has_write_policy"] is False
+    assert info_ro["write_policy"] is None
+    assert info_ro["config_rel_path"] is not None
+
+    apply_client_adapter(
+        client=client,
+        workspace=ws_rw,
+        memory_home=mem_home,
+        space_id=space_id,
+        server_name=default_server_name(space_id, client),
+        write_policy="ask_delete_only",
+        read_only=False,
+        storage_mode="external",
+        memory_subdir=None,
+        preset=get_preset("office-daily"),
+        git_exclude=False,
+    )
+    info_rw = inspect_binding_write_policy(
+        _make_binding(ws_rw, space_id, client, read_only=False),
+        mem_home,
+    )
+    assert info_rw["client"] == client
+    assert info_rw["checked"] is True
+    assert info_rw["has_write_policy"] is True
+    assert info_rw["write_policy"] == "ask_delete_only"
+    assert info_rw["config_rel_path"] == info_ro["config_rel_path"]
+
+
+def test_inspect_binding_write_policy_non_file_and_missing_clients(tmp_path: Path) -> None:
+    mem_home = tmp_path / "memory_home"
+    ws = tmp_path / "ws_plain"
+    ws.mkdir()
+
+    for client in ("generic", "claude-desktop"):
+        info = inspect_binding_write_policy(
+            _make_binding(ws, "office", client),
+            mem_home,
+        )
+        assert info == {
+            "client": client,
+            "checked": False,
+            "has_write_policy": None,
+            "write_policy": None,
+            "config_rel_path": None,
+        }
+
+    missing_info = inspect_binding_write_policy(
+        _make_binding(ws, "office", "workbuddy"),
+        mem_home,
+    )
+    assert missing_info == {
+        "client": "workbuddy",
+        "checked": False,
+        "has_write_policy": None,
+        "write_policy": None,
+        "config_rel_path": ".mcp.json",
+    }

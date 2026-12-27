@@ -493,6 +493,18 @@ def build_hub_snippet(
     if client == "codex":
         return _render_codex_server_section("memdock-hub", py_bin, hub_args), "toml"
 
+    if client == "workbuddy":
+        snippet_obj = {
+            "mcpServers": {
+                "memdock-hub": {
+                    "command": str(py_bin),
+                    "args": hub_args,
+                    "env": {"PYTHONUTF8": "1"},
+                }
+            }
+        }
+        return json.dumps(snippet_obj, ensure_ascii=False, indent=2) + "\n", "json"
+
     snippet_obj = {
         "mcpServers": {
             "memdock-hub": {
@@ -615,6 +627,17 @@ def _upsert_codex_config_toml(
         )
 
     _atomic_write_text(config_path, merged)
+
+
+def _resolve_workbuddy_mcp_path(workspace: Path) -> tuple[Path, str]:
+    """Resolve WorkBuddy MCP JSON path with `.mcp.json` taking precedence over `.codebuddy/mcp.json`."""
+    root_mcp = workspace / ".mcp.json"
+    if root_mcp.is_file():
+        return root_mcp, ".mcp.json"
+    nested_mcp = workspace / ".codebuddy" / "mcp.json"
+    if nested_mcp.is_file():
+        return nested_mcp, ".codebuddy/mcp.json"
+    return root_mcp, ".mcp.json"
 
 
 def _upsert_mcp_json(
@@ -858,6 +881,49 @@ def apply_client_adapter(
             notes=(
                 non_ag_safety_note,
                 "Optional: reference or append '.codex/memdock-rules.md' in your AGENTS.md (MemDock never overwrites existing AGENTS.md).",
+            ),
+        )
+
+    if client == "workbuddy":
+        workbuddy_mcp_path, workbuddy_mcp_rel = _resolve_workbuddy_mcp_path(ws_canon)
+        workbuddy_rules_rel = ".codebuddy/rules/memdock.md"
+        workbuddy_rules_path = ws_canon / ".codebuddy" / "rules" / "memdock.md"
+        _upsert_mcp_json(
+            workbuddy_mcp_path,
+            server_name=server_name,
+            python_exe=py_bin,
+            server_args=server_args,
+        )
+        if attached_hub_args is not None:
+            _upsert_mcp_json(
+                workbuddy_mcp_path,
+                server_name="memdock-hub",
+                python_exe=py_bin,
+                server_args=attached_hub_args,
+            )
+        wb_rules_content = (
+            "---\n"
+            f"description: MemDock personal memory rules for space {space_id}\n"
+            "alwaysApply: true\n"
+            "enabled: true\n"
+            "---\n\n"
+            f"{rules_md}"
+        )
+        _atomic_write_text(workbuddy_rules_path, wb_rules_content)
+        excluded = (
+            ensure_git_exclude(ws_canon, [workbuddy_mcp_rel, workbuddy_rules_rel])
+            if git_exclude
+            else False
+        )
+        return AdapterResult(
+            client=client,
+            server_name=server_name,
+            files_written=(workbuddy_mcp_path, workbuddy_rules_path),
+            git_exclude_updated=excluded,
+            snippet=None,
+            notes=(
+                non_ag_safety_note,
+                f"Updated {workbuddy_mcp_rel} and wrote {workbuddy_rules_rel}.",
             ),
         )
 
@@ -1130,6 +1196,28 @@ def apply_attached_hub_adapter(
             notes=("Attached read-only Hub server 'memdock-hub' into .codex/config.toml.",),
         )
 
+    if client == "workbuddy":
+        workbuddy_mcp_path, workbuddy_mcp_rel = _resolve_workbuddy_mcp_path(ws_canon)
+        _upsert_mcp_json(
+            workbuddy_mcp_path,
+            server_name="memdock-hub",
+            python_exe=py_bin,
+            server_args=hub_args,
+        )
+        excluded = (
+            ensure_git_exclude(ws_canon, [workbuddy_mcp_rel])
+            if git_exclude
+            else False
+        )
+        return AdapterResult(
+            client=client,
+            server_name="memdock-hub",
+            files_written=(workbuddy_mcp_path,),
+            git_exclude_updated=excluded,
+            snippet=None,
+            notes=(f"Attached read-only Hub server 'memdock-hub' into {workbuddy_mcp_rel}.",),
+        )
+
     if client == "claude-code":
         mcp_json_path = ws_canon / ".mcp.json"
         _upsert_mcp_json(
@@ -1332,6 +1420,41 @@ def apply_standalone_hub_adapter(
             snippet=None,
             notes=(
                 "Configured standalone Codex Hub server 'memdock-hub' and wrote .codex/memdock-rules.md.",
+            ),
+        )
+
+    if client == "workbuddy":
+        workbuddy_mcp_path, workbuddy_mcp_rel = _resolve_workbuddy_mcp_path(ws_canon)
+        workbuddy_rules_rel = ".codebuddy/rules/memdock-hub.md"
+        workbuddy_rules_path = ws_canon / ".codebuddy" / "rules" / "memdock-hub.md"
+        _upsert_mcp_json(
+            workbuddy_mcp_path,
+            server_name=server_name,
+            python_exe=py_bin,
+            server_args=hub_args,
+        )
+        wb_hub_rules = (
+            "---\n"
+            "description: MemDock personal Hub rules and Dream workflow\n"
+            "alwaysApply: true\n"
+            "enabled: true\n"
+            "---\n\n"
+            f"{rules_md}"
+        )
+        _atomic_write_text(workbuddy_rules_path, wb_hub_rules)
+        excluded = (
+            ensure_git_exclude(ws_canon, [workbuddy_mcp_rel, workbuddy_rules_rel])
+            if git_exclude
+            else False
+        )
+        return AdapterResult(
+            client=client,
+            server_name=server_name,
+            files_written=(workbuddy_mcp_path, workbuddy_rules_path),
+            git_exclude_updated=excluded,
+            snippet=None,
+            notes=(
+                f"Configured standalone WorkBuddy Hub server '{server_name}' in {workbuddy_mcp_rel} and wrote {workbuddy_rules_rel}.",
             ),
         )
 
@@ -1730,6 +1853,37 @@ def verify_client_alignment(
                 )
         return arg_issues
 
+    if client == "workbuddy":
+        workbuddy_mcp, _ = _resolve_workbuddy_mcp_path(ws_path)
+        if not workbuddy_mcp.is_file():
+            return ["missing_workbuddy_mcp_json"]
+        try:
+            parsed = json.loads(workbuddy_mcp.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            return [f"invalid_workbuddy_mcp_json:{type(exc).__name__}"]
+        servers = parsed.get("mcpServers") if isinstance(parsed, dict) else None
+        if not isinstance(servers, dict) or server_name not in servers:
+            return [f"missing_workbuddy_server:{server_name}"]
+        arg_issues, _ = _check_server_args(
+            servers[server_name],
+            ws_path=ws_path,
+            mem_home_canon=mem_home_canon,
+        )
+        if eff_attached_hub is not None:
+            if "memdock-hub" not in servers:
+                arg_issues.append("missing_workbuddy_hub_server:memdock-hub")
+            else:
+                arg_issues.extend(
+                    _check_hub_server_args(
+                        servers["memdock-hub"],
+                        mem_home_canon=mem_home_canon,
+                        attached_hub=eff_attached_hub,
+                    )
+                )
+        if not (ws_path / ".codebuddy" / "rules" / "memdock.md").is_file():
+            arg_issues.append("missing_rules_file")
+        return arg_issues
+
     if client == "claude-code":
         mcp_json = ws_path / ".mcp.json"
         if not mcp_json.is_file():
@@ -1789,3 +1943,102 @@ def verify_client_alignment(
         return arg_issues
 
     return [f"unsupported_client:{client}"]
+
+
+def inspect_binding_write_policy(
+    binding: SpaceBinding,
+    memory_home: Path,
+    *,
+    client: str | None = None,
+) -> dict[str, Any]:
+    """Inspect whether a bound client's workspace MCP config passes `--write-policy`."""
+    eff_client = client if client is not None else binding.client
+    if eff_client in {"claude-desktop", "generic"}:
+        return {
+            "client": eff_client,
+            "checked": False,
+            "has_write_policy": None,
+            "write_policy": None,
+            "config_rel_path": None,
+        }
+
+    ws_path = binding.workspace
+    mem_home_canon = canonical_path(memory_home)
+    server_name = default_server_name(binding.space_id, eff_client)
+    slug = binding.space_id.lower()
+
+    if eff_client == "antigravity":
+        config_rel = f".agents/plugins/memory-hub-{slug}/mcp_config.json"
+        cfg_path = ws_path / ".agents" / "plugins" / f"memory-hub-{slug}" / "mcp_config.json"
+        server_key = slug
+        container_key = "mcpServers"
+        is_toml = False
+    elif eff_client == "codex":
+        config_rel = ".codex/config.toml"
+        cfg_path = ws_path / ".codex" / "config.toml"
+        server_key = server_name
+        container_key = "mcp_servers"
+        is_toml = True
+    elif eff_client == "workbuddy":
+        cfg_path, config_rel = _resolve_workbuddy_mcp_path(ws_path)
+        server_key = server_name
+        container_key = "mcpServers"
+        is_toml = False
+    elif eff_client == "claude-code":
+        config_rel = ".mcp.json"
+        cfg_path = ws_path / ".mcp.json"
+        server_key = server_name
+        container_key = "mcpServers"
+        is_toml = False
+    elif eff_client == "cursor":
+        config_rel = ".cursor/mcp.json"
+        cfg_path = ws_path / ".cursor" / "mcp.json"
+        server_key = server_name
+        container_key = "mcpServers"
+        is_toml = False
+    else:
+        return {
+            "client": eff_client,
+            "checked": False,
+            "has_write_policy": None,
+            "write_policy": None,
+            "config_rel_path": None,
+        }
+
+    unchecked = {
+        "client": eff_client,
+        "checked": False,
+        "has_write_policy": None,
+        "write_policy": None,
+        "config_rel_path": config_rel,
+    }
+    if not cfg_path.is_file():
+        return unchecked
+    try:
+        raw_text = cfg_path.read_text(encoding="utf-8")
+        parsed = tomllib.loads(raw_text) if is_toml else json.loads(raw_text)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, tomllib.TOMLDecodeError):
+        return unchecked
+
+    servers = parsed.get(container_key) if isinstance(parsed, dict) else None
+    if not isinstance(servers, dict):
+        return unchecked
+    srv_cfg = servers.get(server_key)
+    if not isinstance(srv_cfg, dict):
+        return unchecked
+
+    arg_issues, mcp_write_policy = _check_server_args(
+        srv_cfg,
+        ws_path=ws_path,
+        mem_home_canon=mem_home_canon,
+    )
+    if "invalid_mcp_args" in arg_issues:
+        return unchecked
+    has_wp = bool(mcp_write_policy and mcp_write_policy.strip())
+    return {
+        "client": eff_client,
+        "checked": True,
+        "has_write_policy": has_wp,
+        "write_policy": mcp_write_policy if has_wp else None,
+        "config_rel_path": config_rel,
+    }

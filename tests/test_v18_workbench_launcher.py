@@ -1081,6 +1081,40 @@ assert.ok(out.includes('data-wikilink-kind="person" data-wikilink-id="p_deadbeef
 assert.ok(out.includes('<details class="private-block">'));
 assert.ok(!out.includes('<details class="private-block" open'));
 assert.ok(out.includes("unclosed secret"));
+
+// Regression: same-line reopen after </private> must stay collapsed
+const reopenHtml = renderSafeMarkdown("</private> note <private>secret two</private>");
+const reopenOutside = reopenHtml.replace(/<details class="private-block">[\\s\\S]*?<\\/details>/g, "");
+assert.ok(reopenHtml.includes("secret two"));
+assert.ok(!reopenOutside.includes("secret two"), "secret two leaked outside <details>: " + reopenHtml);
+assert.ok(reopenOutside.includes("note"));
+
+const adjacentHtml = renderSafeMarkdown("<private>secret one</private><private>secret two</private>");
+const adjacentOutside = adjacentHtml.replace(/<details class="private-block">[\\s\\S]*?<\\/details>/g, "");
+assert.ok(!adjacentOutside.includes("secret one") && !adjacentOutside.includes("secret two"), "adjacent private leaked: " + adjacentHtml);
+
+// Regression: nested <private> tags must track depth
+const nestedHtml = renderSafeMarkdown("<private>outer <private>inner</private> still secret</private> visible");
+const nestedOutside = nestedHtml.replace(/<details class="private-block">[\\s\\S]*?<\\/details>/g, "");
+assert.ok(nestedHtml.includes("still secret"));
+assert.ok(!nestedOutside.includes("still secret"), "nested tail leaked outside <details>: " + nestedHtml);
+assert.ok(!nestedOutside.includes("inner"), "nested inner leaked outside <details>: " + nestedHtml);
+assert.ok(nestedOutside.includes("visible"));
+
+// Regression: fenced code block containing </private> inside <private> must not close panel early
+const fencedHtml = renderSafeMarkdown([
+  "<private>",
+  "```md",
+  "</private>",
+  "```",
+  "after fence still secret",
+  "</private>",
+  "outside ok",
+].join("\\n"));
+const fencedOutside = fencedHtml.replace(/<details class="private-block">[\\s\\S]*?<\\/details>/g, "");
+assert.ok(fencedHtml.includes("after fence still secret"));
+assert.ok(!fencedOutside.includes("after fence still secret"), "fenced close leaked secret: " + fencedHtml);
+assert.ok(fencedOutside.includes("outside ok"));
 """
     xss_proc = subprocess.run(
         [node_bin, "--input-type=module", "-e", harness],
@@ -1088,4 +1122,10 @@ assert.ok(out.includes("unclosed secret"));
         check=False,
     )
     assert xss_proc.returncode == 0, xss_proc.stderr.decode("utf-8", errors="replace")
+
+    app_js_text = app_js_bytes.decode("utf-8")
+    assert "clearSearchTimers(" in app_js_text
+    assert "searchSeq" in app_js_text
+    assert "saveBtn.isConnected" in app_js_text
+    assert "} finally {" in app_js_text
 

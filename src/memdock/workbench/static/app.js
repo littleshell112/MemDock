@@ -487,6 +487,8 @@ const state = {
   view: "dashboard",
   heartbeatTimer: null,
   isShutDown: false,
+  searchTimers: { memories: null, people: null, digest: null },
+  searchSeq: { memories: 0, people: 0, digest: 0 },
 
   dashboard: null,
   settings: null,
@@ -780,15 +782,47 @@ function confirmAction({ title, message, confirmLabel, onConfirm }) {
   });
 }
 
+function updateFenceState(line, fenceChar, fenceLen) {
+  if (fenceChar) {
+    const closeRe = new RegExp(`^[ ]{0,3}${fenceChar}{${fenceLen},}[ \\t]*$`);
+    if (closeRe.test(line)) {
+      return { fenceChar: "", fenceLen: 0, isFenceLine: true };
+    }
+    return { fenceChar, fenceLen, isFenceLine: false };
+  }
+  const openMatch = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+  if (openMatch) {
+    const marker = openMatch[1];
+    const info = openMatch[2] || "";
+    if (marker[0] === "`" && info.includes("`")) {
+      return { fenceChar: "", fenceLen: 0, isFenceLine: false };
+    }
+    return { fenceChar: marker[0], fenceLen: marker.length, isFenceLine: true };
+  }
+  return { fenceChar: "", fenceLen: 0, isFenceLine: false };
+}
+
+function clearSearchTimers(scope = null) {
+  const keys = scope ? [scope] : ["memories", "people", "digest"];
+  for (const key of keys) {
+    if (state.searchTimers[key] !== null) {
+      clearTimeout(state.searchTimers[key]);
+      state.searchTimers[key] = null;
+    }
+    state.searchSeq[key] += 1;
+  }
+}
+
 export function renderSafeMarkdown(rawText) {
   const src = String(rawText ?? "").replace(/\r\n/g, "\n");
-  // Split <private>...</private> segments outside fenced code blocks first so
-  // screen-sharing never exposes them while keeping raw HTML fully escaped.
+  // Mirror src/memdock/cards.py::strip_private_blocks: track fenced code blocks
+  // and nested <private> depth while scanning every tag on each line so no
+  // private segment can ever leak uncollapsed.
   const lines = src.split("\n");
   const segments = [];
   let publicBuf = [];
   let privateBuf = [];
-  let inPrivate = false;
+  let depth = 0;
   let fenceChar = "";
   let fenceLen = 0;
 
@@ -803,66 +837,69 @@ export function renderSafeMarkdown(rawText) {
     privateBuf = [];
   };
 
+  const tagRe = /<\/?private>/gi;
   for (const line of lines) {
-    if (!inPrivate) {
-      if (fenceChar) {
-        publicBuf.push(line);
-        const closeRe = new RegExp(`^[ ]{0,3}${fenceChar}{${fenceLen},}[ \\t]*$`);
-        if (closeRe.test(line)) {
-          fenceChar = "";
-          fenceLen = 0;
-        }
-        continue;
+    const inFence = Boolean(fenceChar);
+    const nextFence = updateFenceState(line, fenceChar, fenceLen);
+    fenceChar = nextFence.fenceChar;
+    fenceLen = nextFence.fenceLen;
+
+    if (inFence || nextFence.isFenceLine) {
+      if (depth === 0) publicBuf.push(line);
+      else privateBuf.push(line);
+      continue;
+    }
+
+    let pos = 0;
+    let publicLine = "";
+    let privateLine = "";
+    let sawTag = false;
+    tagRe.lastIndex = 0;
+    let match;
+    while ((match = tagRe.exec(line)) !== null) {
+      sawTag = true;
+      const chunk = line.slice(pos, match.index);
+      if (chunk) {
+        if (depth === 0) publicLine += chunk;
+        else privateLine += chunk;
       }
-      const openFence = /^[ ]{0,3}(`{3,}|~{3,})(.*)$/.exec(line);
-      if (openFence) {
-        fenceChar = openFence[1][0];
-        fenceLen = openFence[1].length;
-        publicBuf.push(line);
-        continue;
-      }
-      const openRe = /<private>/i;
-      if (openRe.test(line)) {
-        let rest = line;
-        while (rest.length) {
-          const om = openRe.exec(rest);
-          if (!om) {
-            publicBuf.push(rest);
-            break;
+      const tag = match[0].toLowerCase();
+      if (tag === "<private>") {
+        if (depth === 0) {
+          if (publicLine) {
+            publicBuf.push(publicLine);
+            publicLine = "";
           }
-          const before = rest.slice(0, om.index);
-          if (before) publicBuf.push(before);
           flushPublic();
-          rest = rest.slice(om.index + om[0].length);
-          const cm = /<\/private>/i.exec(rest);
-          if (cm) {
-            privateBuf.push(rest.slice(0, cm.index));
-            flushPrivate();
-            rest = rest.slice(cm.index + cm[0].length);
-          } else {
-            privateBuf.push(rest);
-            inPrivate = true;
-            rest = "";
-          }
+          privateLine = "";
         }
-        continue;
-      }
-      publicBuf.push(line);
-    } else {
-      const closeRe = /<\/private>/i;
-      const cm = closeRe.exec(line);
-      if (cm) {
-        privateBuf.push(line.slice(0, cm.index));
-        flushPrivate();
-        inPrivate = false;
-        const after = line.slice(cm.index + cm[0].length);
-        if (after) publicBuf.push(after);
+        depth += 1;
+      } else if (depth > 0) {
+        depth -= 1;
+        if (depth === 0) {
+          if (privateLine) {
+            privateBuf.push(privateLine);
+            privateLine = "";
+          }
+          flushPrivate();
+        }
       } else {
-        privateBuf.push(line);
+        publicLine += match[0];
       }
+      pos = match.index + match[0].length;
+    }
+
+    const tail = line.slice(pos);
+    if (depth === 0) {
+      publicLine += tail;
+      if (publicLine || !sawTag) publicBuf.push(publicLine);
+    } else {
+      privateLine += tail;
+      if (privateLine || !sawTag) privateBuf.push(privateLine);
     }
   }
-  if (inPrivate) {
+
+  if (depth > 0) {
     flushPrivate();
   } else {
     flushPublic();
@@ -1031,6 +1068,7 @@ async function apiRequest(path, options = {}) {
 }
 
 function showAuthGate() {
+  clearSearchTimers();
   const shell = document.getElementById("app-shell");
   const gate = document.getElementById("auth-gate");
   if (shell) shell.hidden = true;
@@ -1042,6 +1080,7 @@ function showAuthGate() {
 }
 
 function showShutdownOverlay() {
+  clearSearchTimers();
   state.isShutDown = true;
   if (state.heartbeatTimer) {
     clearInterval(state.heartbeatTimer);
@@ -1430,6 +1469,7 @@ async function loadConnectSnippet() {
 }
 
 async function switchView(viewName, { reload = true } = {}) {
+  clearSearchTimers();
   state.view = viewName;
   document.querySelectorAll(".nav-item").forEach((btn) => {
     btn.classList.toggle("is-active", btn.getAttribute("data-view") === viewName);
@@ -1443,6 +1483,7 @@ async function switchView(viewName, { reload = true } = {}) {
 }
 
 async function refreshCurrentView() {
+  clearSearchTimers();
   try {
     await loadDashboard();
     if (state.view === "memories") {
@@ -1487,6 +1528,7 @@ async function refreshCurrentView() {
 
 async function navigateToCard(spaceId, cardId) {
   if (!spaceId || !cardId) return;
+  clearSearchTimers();
   state.memSpaceId = spaceId;
   state.memLayer = "";
   state.memQuery = "";
@@ -1508,6 +1550,7 @@ async function navigateToCard(spaceId, cardId) {
 
 async function navigateToPerson(personId) {
   if (!personId) return;
+  clearSearchTimers();
   state.peopleQuery = "";
   state.peopleStatus = "";
   state.peopleEditing = false;
@@ -2138,6 +2181,7 @@ function renderMemoriesView(root) {
   </div>`;
 
   root.querySelector("#mem-space-select")?.addEventListener("change", async (e) => {
+    clearSearchTimers("memories");
     state.memSpaceId = e.target.value;
     state.memSelectedId = "";
     state.memSelectedCard = null;
@@ -2148,33 +2192,48 @@ function renderMemoriesView(root) {
   });
   root.querySelectorAll("[data-mem-layer]").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      clearSearchTimers("memories");
       state.memLayer = btn.getAttribute("data-mem-layer") || "";
       await loadMemoriesList();
       renderMemoriesView(root);
     });
   });
-  let searchTimer = null;
   root.querySelector("#mem-search-input")?.addEventListener("input", (e) => {
     state.memQuery = e.target.value;
     const caret = e.target.selectionStart;
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(async () => {
-      await loadMemoriesList();
+    clearSearchTimers("memories");
+    const seq = state.searchSeq.memories;
+    state.searchTimers.memories = setTimeout(async () => {
+      state.searchTimers.memories = null;
+      try {
+        await loadMemoriesList();
+      } catch (err) {
+        if (seq === state.searchSeq.memories && state.view === "memories" && !state.memEditing) {
+          showToast(err.message || "Error loading data", "error");
+        }
+        return;
+      }
+      if (seq !== state.searchSeq.memories || state.view !== "memories" || state.memEditing) {
+        return;
+      }
       renderMemoriesView(root);
       updateSearchInputFocus(root, "mem-search-input", caret);
     }, 220);
   });
   root.querySelector("#mem-include-inactive")?.addEventListener("change", async (e) => {
+    clearSearchTimers("memories");
     state.memIncludeInactive = e.target.checked;
     await loadMemoriesList();
     renderMemoriesView(root);
   });
   root.querySelector("#btn-mem-new")?.addEventListener("click", () => {
+    clearSearchTimers("memories");
     startNewCardDraft();
     renderMemoriesView(root);
   });
   root.querySelectorAll("[data-select-card]").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      clearSearchTimers("memories");
       const cid = btn.getAttribute("data-select-card") || "";
       state.memSelectedId = cid;
       state.memEditing = false;
@@ -2206,6 +2265,7 @@ function bindCardDetailEvents(root) {
   });
   detailPane.querySelector("#btn-card-edit")?.addEventListener("click", () => {
     if (!state.memSelectedCard) return;
+    clearSearchTimers("memories");
     startEditCardDraft(state.memSelectedCard);
     renderMemoriesView(root);
   });
@@ -2389,6 +2449,11 @@ function bindCardDetailEvents(root) {
       } else {
         state.memEditorError = err;
         renderMemoriesView(root);
+      }
+    } finally {
+      if (saveBtn && saveBtn.isConnected) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = t("save");
       }
     }
   };
@@ -2678,28 +2743,42 @@ function renderPeopleView(root) {
 
   root.querySelectorAll("[data-ppl-status]").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      clearSearchTimers("people");
       state.peopleStatus = btn.getAttribute("data-ppl-status") || "";
       await loadPeopleList();
       renderPeopleView(root);
     });
   });
-  let searchTimer = null;
   root.querySelector("#ppl-search-input")?.addEventListener("input", (e) => {
     state.peopleQuery = e.target.value;
     const caret = e.target.selectionStart;
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(async () => {
-      await loadPeopleList();
+    clearSearchTimers("people");
+    const seq = state.searchSeq.people;
+    state.searchTimers.people = setTimeout(async () => {
+      state.searchTimers.people = null;
+      try {
+        await loadPeopleList();
+      } catch (err) {
+        if (seq === state.searchSeq.people && state.view === "people" && !state.peopleEditing) {
+          showToast(err.message || "Error loading data", "error");
+        }
+        return;
+      }
+      if (seq !== state.searchSeq.people || state.view !== "people" || state.peopleEditing) {
+        return;
+      }
       renderPeopleView(root);
       updateSearchInputFocus(root, "ppl-search-input", caret);
     }, 220);
   });
   root.querySelector("#btn-person-new")?.addEventListener("click", () => {
+    clearSearchTimers("people");
     startNewPersonDraft();
     renderPeopleView(root);
   });
   root.querySelectorAll("[data-select-person]").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      clearSearchTimers("people");
       const pid = btn.getAttribute("data-select-person") || "";
       state.peopleSelectedId = pid;
       state.peopleEditing = false;
@@ -2733,6 +2812,7 @@ function bindPersonDetailEvents(root) {
   });
   pane.querySelector("#btn-person-edit")?.addEventListener("click", () => {
     if (!state.peopleSelectedCard) return;
+    clearSearchTimers("people");
     startEditPersonDraft(state.peopleSelectedCard);
     renderPeopleView(root);
   });
@@ -3094,6 +3174,7 @@ function renderDigestView(root) {
     root.innerHTML = `<div class="stack-md">${topTabs}${bodyHtml}</div>`;
     root.querySelectorAll("[data-digest-tab]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        clearSearchTimers("digest");
         state.digestTab = btn.getAttribute("data-digest-tab") || "digests";
         renderDigestView(root);
       });
@@ -3120,6 +3201,7 @@ function renderDigestView(root) {
     root.querySelector("#btn-init-office-dg")?.addEventListener("click", handleInitOfficeDefault);
     root.querySelectorAll("[data-digest-tab]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        clearSearchTimers("digest");
         state.digestTab = btn.getAttribute("data-digest-tab") || "digests";
         renderDigestView(root);
       });
@@ -3174,34 +3256,59 @@ function renderDigestView(root) {
 
   root.querySelectorAll("[data-digest-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
+      clearSearchTimers("digest");
       state.digestTab = btn.getAttribute("data-digest-tab") || "digests";
       renderDigestView(root);
     });
   });
   root.querySelectorAll("[data-dg-kind]").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      clearSearchTimers("digest");
       state.digestKind = btn.getAttribute("data-dg-kind") || "";
       await loadDigestsList();
       renderDigestView(root);
     });
   });
-  let searchTimer = null;
   root.querySelector("#dg-search-input")?.addEventListener("input", (e) => {
     state.digestQuery = e.target.value;
     const caret = e.target.selectionStart;
-    clearTimeout(searchTimer);
-    searchTimer = setTimeout(async () => {
-      await loadDigestsList();
+    clearSearchTimers("digest");
+    const seq = state.searchSeq.digest;
+    state.searchTimers.digest = setTimeout(async () => {
+      state.searchTimers.digest = null;
+      try {
+        await loadDigestsList();
+      } catch (err) {
+        if (
+          seq === state.searchSeq.digest &&
+          state.view === "digest" &&
+          state.digestTab === "digests" &&
+          !state.digestEditing
+        ) {
+          showToast(err.message || "Error loading data", "error");
+        }
+        return;
+      }
+      if (
+        seq !== state.searchSeq.digest ||
+        state.view !== "digest" ||
+        state.digestTab !== "digests" ||
+        state.digestEditing
+      ) {
+        return;
+      }
       renderDigestView(root);
       updateSearchInputFocus(root, "dg-search-input", caret);
     }, 220);
   });
   root.querySelector("#btn-digest-new")?.addEventListener("click", () => {
+    clearSearchTimers("digest");
     startNewDigestDraft();
     renderDigestView(root);
   });
   root.querySelectorAll("[data-select-digest]").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      clearSearchTimers("digest");
       const did = btn.getAttribute("data-select-digest") || "";
       state.digestSelectedId = did;
       state.digestEditing = false;
@@ -3225,6 +3332,7 @@ function bindDigestDetailEvents(root) {
 
   pane.querySelector("#btn-digest-edit")?.addEventListener("click", () => {
     if (!state.digestSelectedCard) return;
+    clearSearchTimers("digest");
     startEditDigestDraft(state.digestSelectedCard);
     renderDigestView(root);
   });

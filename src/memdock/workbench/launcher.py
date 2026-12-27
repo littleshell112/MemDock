@@ -13,6 +13,7 @@ import re
 import secrets
 import shlex
 import sys
+import threading
 from typing import Any
 import webbrowser
 
@@ -180,19 +181,51 @@ def _desktop_quote_arg(value: str) -> str:
     return f'"{escaped}"'
 
 
+def _vbs_string_expr(raw_cmd: str) -> str:
+    """Encode a command line as a pure-ASCII VBScript string expression.
+
+    Pure-ASCII strings stay a single quoted literal; non-ASCII code points are
+    emitted as UTF-16LE ChrW(<unit>) concatenations so wscript.exe decodes them
+    identically regardless of the system ANSI code page (no BOM required).
+    """
+    if raw_cmd.isascii():
+        return '"' + raw_cmd.replace('"', '""') + '"'
+
+    parts: list[str] = []
+    ascii_buf: list[str] = []
+
+    def _flush_ascii() -> None:
+        if ascii_buf:
+            chunk = "".join(ascii_buf).replace('"', '""')
+            parts.append(f'"{chunk}"')
+            ascii_buf.clear()
+
+    for ch in raw_cmd:
+        if ord(ch) < 128:
+            ascii_buf.append(ch)
+            continue
+        _flush_ascii()
+        utf16 = ch.encode("utf-16-le")
+        for idx in range(0, len(utf16), 2):
+            code_unit = int.from_bytes(utf16[idx : idx + 2], "little")
+            parts.append(f"ChrW({code_unit})")
+    _flush_ascii()
+    return " & ".join(parts)
+
+
 def _render_windows_vbs(exe_str: str, mem_home_str: str) -> str:
     raw_cmd = (
         f'"{exe_str}" -m memdock.workbench.launcher '
         f'--memory-home "{mem_home_str}"'
     )
-    vbs_literal = raw_cmd.replace('"', '""')
+    vbs_expr = _vbs_string_expr(raw_cmd)
     lines = [
         f"' {SHORTCUT_MARKER}",
         "' MemDock local Web Workbench launcher (no console window)",
         "Option Explicit",
         "Dim WshShell, cmd",
         'Set WshShell = CreateObject("WScript.Shell")',
-        f'cmd = "{vbs_literal}"',
+        f"cmd = {vbs_expr}",
         "WshShell.Run cmd, 0, False",
     ]
     return "\r\n".join(lines) + "\r\n"
@@ -410,6 +443,13 @@ def _remove_state_if_owned(
         )
 
 
+def _safe_open_browser(url: str) -> None:
+    try:
+        webbrowser.open(url)
+    except (webbrowser.Error, OSError) as exc:
+        _log("WARN", f"Could not open browser automatically ({type(exc).__name__}).")
+
+
 def launch_workbench(
     *,
     memory_home: Path | None = None,
@@ -436,70 +476,83 @@ def launch_workbench(
     server: WorkbenchServer | None = None
     current_pid = os.getpid()
 
+    lock_owner_tid: int | None = None
     with FileLock(lock_path):
-        existing = _read_state_file(state_path)
-        if existing is not None:
-            alive = _is_pid_alive(existing["pid"])
-            if alive is not False and _ping_instance(
-                existing["port"],
-                existing["token"],
-                expected_pid=existing["pid"],
-            ):
-                base_url = f"http://127.0.0.1:{existing['port']}"
-                reused_launch_url = f"{base_url}/#token={existing['token']}"
-                reused_info = {
-                    "status": "reused",
-                    "reused": True,
-                    "pid": existing["pid"],
-                    "port": existing["port"],
-                    "base_url": base_url,
-                }
-            else:
+        lock_owner_tid = threading.get_ident()
+        try:
+            existing = _read_state_file(state_path)
+            if existing is not None:
+                alive = _is_pid_alive(existing["pid"])
+                if alive is not False and _ping_instance(
+                    existing["port"],
+                    existing["token"],
+                    expected_pid=existing["pid"],
+                ):
+                    base_url = f"http://127.0.0.1:{existing['port']}"
+                    reused_launch_url = f"{base_url}/#token={existing['token']}"
+                    reused_info = {
+                        "status": "reused",
+                        "reused": True,
+                        "pid": existing["pid"],
+                        "port": existing["port"],
+                        "base_url": base_url,
+                    }
+                else:
+                    with suppress(OSError):
+                        state_path.unlink(missing_ok=True)
+            elif state_path.exists() or state_path.is_symlink():
                 with suppress(OSError):
                     state_path.unlink(missing_ok=True)
-        elif state_path.exists() or state_path.is_symlink():
-            with suppress(OSError):
-                state_path.unlink(missing_ok=True)
 
-        if reused_info is None:
-            token_holder: list[str] = []
+            if reused_info is None:
+                token_holder: list[str] = []
 
-            def _cleanup() -> None:
-                if token_holder:
-                    _remove_state_if_owned(
+                def _cleanup() -> None:
+                    if not token_holder:
+                        return
+                    if lock_owner_tid == threading.get_ident():
+                        _unlink_state_if_owned(
+                            state_path,
+                            expected_pid=current_pid,
+                            expected_token=token_holder[0],
+                        )
+                    else:
+                        _remove_state_if_owned(
+                            state_path,
+                            lock_path,
+                            expected_pid=current_pid,
+                            expected_token=token_holder[0],
+                        )
+
+                server = WorkbenchServer(
+                    mem_home,
+                    auto_shutdown=auto_shutdown,
+                    idle_timeout_seconds=idle_timeout_seconds,
+                    shortcut_target_dir=shortcut_dir,
+                    on_shutdown=_cleanup,
+                )
+                token_holder.append(server.token)
+                try:
+                    _write_state_file(
                         state_path,
-                        lock_path,
-                        expected_pid=current_pid,
-                        expected_token=token_holder[0],
+                        {
+                            "pid": current_pid,
+                            "port": server.port,
+                            "token": server.token,
+                            "started_at": _utc_iso_now(),
+                        },
                     )
-
-            server = WorkbenchServer(
-                mem_home,
-                auto_shutdown=auto_shutdown,
-                idle_timeout_seconds=idle_timeout_seconds,
-                shortcut_target_dir=shortcut_dir,
-                on_shutdown=_cleanup,
-            )
-            token_holder.append(server.token)
-            try:
-                _write_state_file(
-                    state_path,
-                    {
-                        "pid": current_pid,
-                        "port": server.port,
-                        "token": server.token,
-                        "started_at": _utc_iso_now(),
-                    },
-                )
-                server.start_in_background()
-            except Exception:
-                server.shutdown()
-                _unlink_state_if_owned(
-                    state_path,
-                    expected_pid=current_pid,
-                    expected_token=server.token,
-                )
-                raise
+                    server.start_in_background()
+                except Exception:
+                    server.shutdown()
+                    _unlink_state_if_owned(
+                        state_path,
+                        expected_pid=current_pid,
+                        expected_token=server.token,
+                    )
+                    raise
+        finally:
+            lock_owner_tid = None
 
     if reused_info is not None:
         if shortcut_result is not None:
@@ -507,7 +560,7 @@ def launch_workbench(
         if emit_json:
             _emit_json(reused_info)
         if open_browser and reused_launch_url is not None:
-            webbrowser.open(reused_launch_url)
+            _safe_open_browser(reused_launch_url)
         return reused_info
 
     assert server is not None
@@ -521,15 +574,18 @@ def launch_workbench(
     if shortcut_result is not None:
         started_payload["shortcut"] = shortcut_result
 
-    if emit_json:
-        _emit_json(started_payload)
-    else:
-        _log("INFO", f"MemDock Workbench ready at {server.base_url} (pid={current_pid}).")
-
-    if open_browser:
-        webbrowser.open(server.url)
-
     try:
+        if emit_json:
+            _emit_json(started_payload)
+        else:
+            _log(
+                "INFO",
+                f"MemDock Workbench ready at {server.base_url} (pid={current_pid}).",
+            )
+
+        if open_browser:
+            _safe_open_browser(server.url)
+
         while not server.wait(timeout=0.5):
             pass
     except KeyboardInterrupt:

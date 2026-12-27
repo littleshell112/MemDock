@@ -683,3 +683,204 @@ def test_setup_shortcut_rejects_query_string_path(tmp_path: Path) -> None:
     finally:
         server.shutdown()
     _wait_for_no_workbench_threads()
+
+
+def _eval_vbs_string_expr(expr: str) -> str:
+    """Evaluate a restricted VBScript string concatenation (literals + ChrW)."""
+    chars: list[str] = []
+    idx = 0
+    n = len(expr)
+    while idx < n:
+        while idx < n and expr[idx] in " \t":
+            idx += 1
+        if idx >= n:
+            break
+        if expr[idx] == '"':
+            idx += 1
+            while idx < n:
+                if expr[idx] == '"':
+                    if idx + 1 < n and expr[idx + 1] == '"':
+                        chars.append('"')
+                        idx += 2
+                    else:
+                        idx += 1
+                        break
+                else:
+                    chars.append(expr[idx])
+                    idx += 1
+        elif expr.startswith("ChrW(", idx):
+            end = expr.index(")", idx + 5)
+            code_unit = int(expr[idx + 5 : end])
+            chars.append(chr(code_unit))
+            idx = end + 1
+        else:
+            raise AssertionError(f"Unexpected VBScript token at {idx}: {expr[idx:]!r}")
+        while idx < n and expr[idx] in " \t":
+            idx += 1
+        if idx < n:
+            assert expr[idx] == "&", f"Expected '&' at {idx}: {expr[idx:]!r}"
+            idx += 1
+    return "".join(chars).encode("utf-16-le", "surrogatepass").decode("utf-16-le")
+
+
+def test_create_desktop_shortcut_windows_non_ascii_uses_pure_ascii_chrw(
+    tmp_path: Path,
+) -> None:
+    mem_home = tmp_path / "工作台资料_\U0001f4c2"
+    desktop = tmp_path / "desktop"
+    scripts_dir = tmp_path / "venv" / "Scripts"
+    scripts_dir.mkdir(parents=True)
+    py_exe = scripts_dir / "python.exe"
+    py_exe.write_bytes(b"")
+
+    res = create_desktop_shortcut(
+        mem_home,
+        target_dir=desktop,
+        platform_name="win32",
+        python_exe=py_exe,
+    )
+    vbs_text = _read_no_bom(Path(res["path"]))
+    assert vbs_text.isascii(), "Windows .vbs without BOM must be pure ASCII"
+    assert "' memdock-workbench-shortcut" in vbs_text
+    for ch in "工作台资料":
+        assert f"ChrW({ord(ch)})" in vbs_text
+    # U+1F4C2 encodes to UTF-16 surrogate pair 0xD83D (55357), 0xDCC2 (56514).
+    assert "ChrW(55357) & ChrW(56514)" in vbs_text
+
+    cmd_lines = [line for line in vbs_text.splitlines() if line.startswith("cmd = ")]
+    assert len(cmd_lines) == 1
+    evaluated_cmd = _eval_vbs_string_expr(cmd_lines[0][len("cmd = ") :])
+    assert evaluated_cmd == (
+        f'"{py_exe}" -m memdock.workbench.launcher --memory-home "{mem_home.resolve()}"'
+    )
+
+
+def test_launcher_browser_open_failure_cleans_up_and_never_leaks_token(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    mem_home = tmp_path / "mem"
+    locks_dir = mem_home / "private" / "locks"
+    locks_dir.mkdir(parents=True)
+    state_path = locks_dir / "workbench.json"
+
+    def _boom_os(url: str) -> bool:
+        raise OSError(f"browser failed for {url}")
+
+    monkeypatch.setattr(launcher_mod.webbrowser, "open", _boom_os)
+
+    # Fresh start with webbrowser.open raising OSError logs WARN without token and still tears down.
+    outcome: dict[str, Any] = {}
+    errors: list[BaseException] = []
+
+    def _run_os_error() -> None:
+        try:
+            outcome["result"] = launch_workbench(
+                memory_home=mem_home,
+                open_browser=True,
+                auto_shutdown=False,
+            )
+        except BaseException as exc:  # pragma: no cover - diagnostic capture
+            errors.append(exc)
+
+    t1 = threading.Thread(target=_run_os_error, daemon=True)
+    t1.start()
+    try:
+        state = _wait_for_state_file(state_path)
+        _shutdown_by_port(int(state["port"]), state["token"])
+        t1.join(timeout=5.0)
+        assert not t1.is_alive()
+    finally:
+        if t1.is_alive():
+            t1.join(timeout=5.0)
+
+    assert not errors
+    assert not state_path.exists()
+    assert outcome["result"]["status"] == "stopped"
+    captured1 = capsys.readouterr()
+    assert "[WARN]" in captured1.err
+    assert state["token"] not in captured1.out
+    assert state["token"] not in captured1.err
+
+    # Unexpected exception from webbrowser.open must still shut down server & delete workbench.json.
+    def _boom_unexpected(url: str) -> bool:
+        raise RuntimeError(f"unexpected {url}")
+
+    monkeypatch.setattr(launcher_mod.webbrowser, "open", _boom_unexpected)
+    uncaught: list[BaseException] = []
+
+    def _run_unexpected() -> None:
+        try:
+            launch_workbench(
+                memory_home=mem_home,
+                open_browser=True,
+                auto_shutdown=False,
+            )
+        except BaseException as exc:
+            uncaught.append(exc)
+
+    t2 = threading.Thread(target=_run_unexpected, daemon=True)
+    t2.start()
+    t2.join(timeout=5.0)
+    assert not t2.is_alive()
+    assert len(uncaught) == 1 and isinstance(uncaught[0], RuntimeError)
+    assert not state_path.exists()
+
+    # Reuse path with webbrowser.open raising OSError must still return reused metadata cleanly.
+    monkeypatch.setattr(launcher_mod.webbrowser, "open", _boom_os)
+    live = WorkbenchServer(mem_home, auto_shutdown=False)
+    live.start_in_background()
+    try:
+        state_path.write_text(
+            json.dumps(
+                {
+                    "pid": os.getpid(),
+                    "port": live.port,
+                    "token": live.token,
+                    "started_at": "2026-12-27T00:00:00Z",
+                }
+            ),
+            encoding="utf-8",
+        )
+        reused = launch_workbench(
+            memory_home=mem_home,
+            open_browser=True,
+            auto_shutdown=False,
+        )
+        assert reused["reused"] is True
+        assert reused["status"] == "reused"
+        assert "token" not in reused
+        captured2 = capsys.readouterr()
+        assert "[WARN]" in captured2.err
+        assert live.token not in captured2.err
+        assert live.token not in captured2.out
+    finally:
+        live.shutdown()
+    _wait_for_no_workbench_threads()
+
+
+def test_launcher_startup_error_inside_lock_avoids_self_deadlock(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    mem_home = tmp_path / "mem"
+    state_path = mem_home / "private" / "locks" / "workbench.json"
+
+    def _fail_start(self: WorkbenchServer) -> None:
+        raise OSError("simulated bind/start failure")
+
+    monkeypatch.setattr(WorkbenchServer, "start_in_background", _fail_start)
+
+    start = time.monotonic()
+    with pytest.raises(OSError, match="simulated bind/start failure"):
+        launch_workbench(
+            memory_home=mem_home,
+            open_browser=False,
+            auto_shutdown=False,
+        )
+    elapsed = time.monotonic() - start
+    # Without the outer-lock re-entrancy guard, _cleanup waits 2.0s for FileLock timeout.
+    assert elapsed < 1.0, f"Startup error took {elapsed:.2f}s (possible FileLock self-deadlock)"
+    assert not state_path.exists()
+    _wait_for_no_workbench_threads()

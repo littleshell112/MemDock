@@ -733,8 +733,21 @@ class MemoryWriter:
         else:
             raise MemDockError(ErrorCode.INVALID_ARGUMENT, "body must be a string.")
 
+        lifecycle_val = changes.get("lifecycle")
+        normalized_lifecycle = (
+            "active"
+            if lifecycle_val is None
+            else str(lifecycle_val).strip().lower()
+        )
         if layer == "L0":
-            target_subdir = "L0_Active" if (space_root / "L0_Active").is_dir() else "L0"
+            if (space_root / "L0_Active").is_dir() or (space_root / "L0_Closed").is_dir():
+                target_subdir = (
+                    "L0_Closed"
+                    if normalized_lifecycle in L0_CLOSED_LIFECYCLES
+                    else "L0_Active"
+                )
+            else:
+                target_subdir = "L0"
         else:
             target_subdir = layer
 
@@ -745,11 +758,14 @@ class MemoryWriter:
             "layer": layer,
         }
         if layer == "L0":
-            lifecycle_val = changes.get("lifecycle")
-            frontmatter["lifecycle"] = "active" if lifecycle_val is None else lifecycle_val
+            frontmatter["lifecycle"] = normalized_lifecycle
         elif layer == "L1":
             validity_val = changes.get("validity")
-            frontmatter["validity"] = "current" if validity_val is None else validity_val
+            frontmatter["validity"] = (
+                "current"
+                if validity_val is None
+                else str(validity_val).strip().lower()
+            )
         frontmatter["updated"] = date.today().isoformat()
 
         skip_keys = {"title", "body", "replace"}
@@ -877,6 +893,10 @@ class MemoryWriter:
                 meta_updates[key] = _validate_and_normalize_visibility(value)
             elif key == "people":
                 meta_updates[key] = normalized_people
+            elif key == "lifecycle" and isinstance(value, str):
+                meta_updates[key] = value.strip().lower()
+            elif key == "validity" and isinstance(value, str):
+                meta_updates[key] = value.strip().lower()
             else:
                 meta_updates[key] = value
 

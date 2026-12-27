@@ -260,6 +260,7 @@ def test_work_l0_guard_enforces_todos_and_warns_budget(sandbox_home: SandboxEnv)
         {
             "id": "m_l0_ok",
             "title": "Valid L0",
+            "owner": "负责人A",
             "lifecycle": "active",
             "business_fact_as_of": "2026-12-18",
             "updated": "2026-12-20",
@@ -604,6 +605,7 @@ def test_work_l0_guard_fenced_code_blocks(sandbox_home: SandboxEnv) -> None:
         {
             "id": "m_l0_fenced",
             "title": "Fenced Todos",
+            "owner": "负责人A",
             "lifecycle": "active",
             "business_fact_as_of": "2026-12-20",
             "updated": "2026-12-20",

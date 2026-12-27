@@ -621,9 +621,21 @@ def run_dream_audit(
     recent_changes: dict[str, list[dict[str, Any]]] = {}
     overdue_reviews: list[dict[str, Any]] = []
     stale_active_l0: list[dict[str, Any]] = []
+    metadata_reminders: list[dict[str, Any]] = []
     broken_links: list[dict[str, Any]] = []
     seen_broken: set[tuple[str, str | None, str, str, str]] = set()
     duplicate_titles: list[dict[str, Any]] = []
+
+    def _has_non_empty_meta(frontmatter: dict[str, Any], key: str) -> bool:
+        val = frontmatter.get(key)
+        if val is None or isinstance(val, bool):
+            return False
+        if isinstance(val, (list, tuple)):
+            return any(
+                item is not None and not isinstance(item, bool) and str(item).strip()
+                for item in val
+            )
+        return bool(str(val).strip())
 
     def _add_broken(
         source_kind: str,
@@ -647,6 +659,7 @@ def run_dream_audit(
         )
 
     for space_id in spaces_checked:
+        binding = cfg.get_space_binding(space_id)
         cards = space_cards_map[space_id]
         known_space_card_ids = {c.id for c in cards if c.id}
         space_recent: list[dict[str, Any]] = []
@@ -673,9 +686,10 @@ def run_dream_audit(
                     }
                 )
 
-            # 2. Overdue reviews (active cards only)
+            # 2. Overdue reviews & non-ISO review_due reminders (active cards only)
             if card.is_active:
-                review_due_date = _parse_iso_date(card.frontmatter.get("review_due"))
+                raw_review_due = card.frontmatter.get("review_due")
+                review_due_date = _parse_iso_date(raw_review_due)
                 if review_due_date is not None and review_due_date < today:
                     overdue_reviews.append(
                         {
@@ -687,26 +701,85 @@ def run_dream_audit(
                             "updated": card.updated,
                         }
                     )
+                elif (
+                    raw_review_due is not None
+                    and not isinstance(raw_review_due, bool)
+                    and str(raw_review_due).strip()
+                    and review_due_date is None
+                ):
+                    metadata_reminders.append(
+                        {
+                            "space_id": space_id,
+                            "id": card.id,
+                            "layer": card.layer,
+                            "title": card.title,
+                            "kind": "non_date_review_due",
+                            "review_due": str(raw_review_due).strip(),
+                            "updated": card.updated,
+                        }
+                    )
 
-            # 3. Stale active L0
-            if card.layer == "L0" and card.is_active:
-                activity_dates = [
-                    d for d in (updated_date, as_of_date, mtime_date) if d is not None
-                ]
-                if activity_dates:
-                    latest_activity = max(activity_dates)
-                    if latest_activity < cutoff_date:
-                        stale_active_l0.append(
-                            {
-                                "space_id": space_id,
-                                "id": card.id,
-                                "title": card.title,
-                                "business_fact_as_of": card.business_fact_as_of,
-                                "updated": card.updated,
-                                "last_activity": latest_activity.isoformat(),
-                                "days_stale": (today - latest_activity).days,
-                            }
-                        )
+            # 3. Stale active L0 (active lifecycle only; strict business_fact_as_of -> updated, never mtime)
+            if (
+                card.layer == "L0"
+                and card.is_active
+                and (card.lifecycle or "active").strip().lower() == "active"
+            ):
+                if as_of_date is not None:
+                    check_date: date | None = as_of_date
+                    date_source = "business_fact_as_of"
+                elif updated_date is not None:
+                    check_date = updated_date
+                    date_source = "updated"
+                else:
+                    check_date = None
+                    date_source = ""
+                if check_date is not None and check_date < cutoff_date:
+                    stale_active_l0.append(
+                        {
+                            "space_id": space_id,
+                            "id": card.id,
+                            "title": card.title,
+                            "business_fact_as_of": card.business_fact_as_of,
+                            "updated": card.updated,
+                            "last_activity": check_date.isoformat(),
+                            "date_source": date_source,
+                            "days_stale": (today - check_date).days,
+                        }
+                    )
+
+            # 3b. Gentle work-projects metadata completeness reminders (non-blocking)
+            if binding.preset == "work-projects":
+                missing_fields: list[str] = []
+                if card.layer == "L0":
+                    if card.is_active:
+                        for req_key in ("owner", "lifecycle"):
+                            if not _has_non_empty_meta(card.frontmatter, req_key):
+                                missing_fields.append(req_key)
+                    else:
+                        for req_key in ("closed_at", "closure_evidence", "support_trigger"):
+                            if not _has_non_empty_meta(card.frontmatter, req_key):
+                                missing_fields.append(req_key)
+                elif card.layer == "L1" and card.is_active:
+                    for req_key in ("fact_status", "evidence_status"):
+                        if not _has_non_empty_meta(card.frontmatter, req_key):
+                            missing_fields.append(req_key)
+                    if not _has_non_empty_meta(card.frontmatter, "project") and not _has_non_empty_meta(
+                        card.frontmatter, "scope_id"
+                    ):
+                        missing_fields.append("project/scope_id")
+                if missing_fields:
+                    metadata_reminders.append(
+                        {
+                            "space_id": space_id,
+                            "id": card.id,
+                            "layer": card.layer,
+                            "title": card.title,
+                            "kind": "missing_fields",
+                            "missing_fields": missing_fields,
+                            "updated": card.updated,
+                        }
+                    )
 
             # 5. Broken links in space card
             if card.parent_id and card.parent_id not in known_space_card_ids:
@@ -791,6 +864,9 @@ def run_dream_audit(
 
     overdue_reviews.sort(key=lambda item: (item["review_due"], item["space_id"], item["id"] or ""))
     stale_active_l0.sort(key=lambda item: (item["last_activity"], item["space_id"], item["id"] or ""))
+    metadata_reminders.sort(
+        key=lambda item: (item["space_id"], item["layer"], item["id"] or "", item["kind"])
+    )
     unverified_people.sort(key=lambda item: (item["updated"] or "", item["id"]), reverse=True)
 
     return {
@@ -801,6 +877,7 @@ def run_dream_audit(
         "recent_changes": recent_changes,
         "overdue_reviews": overdue_reviews,
         "stale_active_l0": stale_active_l0,
+        "metadata_reminders": metadata_reminders,
         "unverified_people": unverified_people,
         "broken_links": broken_links,
         "duplicate_titles": duplicate_titles,
@@ -946,6 +1023,7 @@ def main_dream_audit(argv: list[str] | None = None) -> int:
                 f"  recent_changes: {recent_total} card(s) across {len(report['recent_changes'])} space(s)",
                 f"  overdue_reviews: {len(report['overdue_reviews'])}",
                 f"  stale_active_l0: {len(report['stale_active_l0'])}",
+                f"  metadata_reminders: {len(report['metadata_reminders'])}",
                 f"  unverified_people: {len(report['unverified_people'])}",
                 f"  broken_links: {len(report['broken_links'])}",
                 f"  duplicate_titles: {len(report['duplicate_titles'])}",

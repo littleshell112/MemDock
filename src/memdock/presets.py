@@ -67,14 +67,17 @@ _PRESET_LIST: tuple[SpacePreset, ...] = (
         ),
         default_l0_guard=False,
         guidance_en=(
-            "Track active workstreams in L0, verified project facts and decisions in L1, and supporting material in L2. "
+            "Track active workstreams in L0 (use lifecycle='on_hold' when paused or awaiting feedback, "
+            "'support_on_demand' for post-delivery support, and 'closed' only when confirmed closed), "
+            "verified project facts and decisions in L1, and supporting material in L2. "
             "Use owner, review_due, fact_status, and evidence_status to keep project claims auditable. "
-            "Enable --with-l0-guard if you want strict L0 section and open-todo invariant enforcement."
+            "Enable --with-l0-guard for optional L0/L1 hygiene checks (non-blocking warnings for extended fields by default)."
         ),
         guidance_zh=(
-            "在 L0 跟踪当前推进中的工作项，在 L1 沉淀已核实的业务事实与决策，在 L2 保存详尽资料。"
+            "在 L0 跟踪当前推进中的工作项（暂停或待反馈用 lifecycle='on_hold'，交付后按需维护用 'support_on_demand'，确认完结再标 'closed'），"
+            "在 L1 沉淀已核实的业务事实与决策，在 L2 保存详尽资料。"
             "善用 owner、review_due、fact_status、evidence_status 等字段保持结论可追溯；"
-            "如需启用严格 L0 结构与待办上限守卫，请在 init/bind 时显式传入 --with-l0-guard。"
+            "如需启用可选 L0/L1 规范守卫（扩展字段默认软告警不打断写入），请在 init/bind 时传入 --with-l0-guard。"
         ),
     ),
     SpacePreset(

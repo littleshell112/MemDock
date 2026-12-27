@@ -1,20 +1,33 @@
-"""Optional standalone L0 invariant guard compatible with memdock.guards.
+"""Optional standalone L0/L1 hygiene guard compatible with memdock.guards.
 
 Uses Python 3.11+ standard library only. Emits [INFO]/[WARN]/[ERROR] logs to
 sys.stderr only, returning exit code 0 on pass (including soft warnings) and
 exit code 2 on hard invariant failures.
+
+Extended metadata and review_due format checks emit non-blocking [WARN]
+diagnostics by default so normal editing stays frictionless; pass --strict
+to escalate those checks to blocking errors.
 """
 
 from __future__ import annotations
 
 import argparse
+from datetime import date
 import os
 from pathlib import Path
 import re
 import sys
 
 _L0_DIRS = frozenset({"L0", "L0_Active", "L0_Closed"})
+_L1_DIRS = frozenset({"L1"})
+_MANAGED_GUARD_DIRS = _L0_DIRS | _L1_DIRS
 _CLOSED_LIFECYCLES = frozenset({"closed", "archived"})
+_VALID_L0_LIFECYCLES = frozenset(
+    {"active", "on_hold", "support_on_demand", "closed", "archived"}
+)
+_L0_ACTIVE_RECOMMENDED_KEYS = ("owner", "lifecycle")
+_L0_CLOSED_RECOMMENDED_KEYS = ("closed_at", "closure_evidence", "support_trigger")
+_L1_RECOMMENDED_KEYS = ("fact_status", "evidence_status")
 _MAX_CARD_BYTES = 15 * 1024
 _MAX_STATUS_BYTES = 5 * 1024
 _MAX_OPEN_TODOS = 3
@@ -37,6 +50,17 @@ def _configure_stderr() -> None:
 
 def _log(level: str, message: str) -> None:
     sys.stderr.write(f"[{level}] {message}\n")
+
+
+def _is_valid_iso_date(value: str) -> bool:
+    cleaned = value.strip()
+    if not _ISO_DATE_RE.fullmatch(cleaned):
+        return False
+    try:
+        date.fromisoformat(cleaned)
+    except ValueError:
+        return False
+    return True
 
 
 def _strip_inline_comment(value: str) -> str:
@@ -172,23 +196,69 @@ def _check_active_todos(label: str, open_todos: list[str]) -> list[str]:
     return errors
 
 
+def _check_review_due(frontmatter: dict[str, str]) -> str | None:
+    raw_due = frontmatter.get("review_due", "").strip()
+    if raw_due and not _is_valid_iso_date(raw_due):
+        return (
+            f"review_due '{raw_due}' is not a valid YYYY-MM-DD date "
+            "(omit review_due when there is no hard deadline)."
+        )
+    return None
+
+
 def _check_card(
     managed_dir: str,
     raw_bytes: bytes,
     frontmatter: dict[str, str],
     body: str,
+    *,
+    strict: bool = False,
 ) -> tuple[list[str], list[str]]:
     errors: list[str] = []
     warnings: list[str] = []
 
+    def _emit_meta_finding(message: str) -> None:
+        if strict:
+            errors.append(message)
+        else:
+            warnings.append(message)
+
+    if managed_dir in _L1_DIRS:
+        missing_l1 = [
+            key
+            for key in _L1_RECOMMENDED_KEYS
+            if not frontmatter.get(key, "").strip()
+        ]
+        if (
+            not frontmatter.get("project", "").strip()
+            and not frontmatter.get("scope_id", "").strip()
+        ):
+            missing_l1.append("project/scope_id")
+        if missing_l1:
+            _emit_meta_finding(
+                f"L1 card missing recommended metadata field(s): {', '.join(missing_l1)}."
+            )
+        due_msg = _check_review_due(frontmatter)
+        if due_msg:
+            _emit_meta_finding(due_msg)
+        return errors, warnings
+
     sections = _extract_h2_sections(body)
     lifecycle = frontmatter.get("lifecycle", "").strip().lower()
+    if lifecycle and lifecycle not in _VALID_L0_LIFECYCLES:
+        errors.append(
+            f"{managed_dir} card has invalid lifecycle '{lifecycle}' "
+            f"(expected one of: {', '.join(sorted(_VALID_L0_LIFECYCLES))})."
+        )
+
     todo_entries = sections.get("当前待办", [])
     open_todos = [
         line for line, in_code in todo_entries if not in_code and _OPEN_TODO_RE.match(line)
     ]
 
+    is_closed_l0 = False
     if managed_dir == "L0_Closed":
+        is_closed_l0 = True
         if open_todos:
             errors.append(
                 f"L0_Closed card must have 0 open todos in '## 当前待办' (found {len(open_todos)})."
@@ -201,6 +271,7 @@ def _check_card(
         errors.extend(_check_active_todos("L0_Active", open_todos))
     elif managed_dir == "L0":
         if lifecycle in _CLOSED_LIFECYCLES:
+            is_closed_l0 = True
             if open_todos:
                 errors.append(
                     f"Closed L0 card must have 0 open todos in '## 当前待办' (found {len(open_todos)})."
@@ -208,7 +279,32 @@ def _check_card(
         else:
             errors.extend(_check_active_todos("Active L0", open_todos))
 
-    # Soft warnings (do not block writes).
+    # Extended metadata & review_due checks (non-blocking [WARN] by default; [ERROR] under --strict).
+    if is_closed_l0:
+        missing_closed = [
+            key
+            for key in _L0_CLOSED_RECOMMENDED_KEYS
+            if not frontmatter.get(key, "").strip()
+        ]
+        if missing_closed:
+            _emit_meta_finding(
+                f"Closed L0 card missing recommended closure metadata: {', '.join(missing_closed)}."
+            )
+    else:
+        missing_active = [
+            key
+            for key in _L0_ACTIVE_RECOMMENDED_KEYS
+            if not frontmatter.get(key, "").strip()
+        ]
+        if missing_active:
+            _emit_meta_finding(
+                f"Active L0 card missing recommended metadata field(s): {', '.join(missing_active)}."
+            )
+        due_msg = _check_review_due(frontmatter)
+        if due_msg:
+            _emit_meta_finding(due_msg)
+
+    # Soft budget & date-hygiene warnings (never block writes).
     if len(raw_bytes) > _MAX_CARD_BYTES:
         warnings.append(
             f"L0 card size ({len(raw_bytes)} bytes) exceeds recommended {_MAX_CARD_BYTES} bytes budget."
@@ -224,8 +320,8 @@ def _check_card(
     fact_date = frontmatter.get("business_fact_as_of", "").strip()
     updated_date = frontmatter.get("updated", "").strip()
     if (
-        _ISO_DATE_RE.fullmatch(fact_date)
-        and _ISO_DATE_RE.fullmatch(updated_date)
+        _is_valid_iso_date(fact_date)
+        and _is_valid_iso_date(updated_date)
         and fact_date == updated_date
     ):
         review_entries = sections.get("资料复核记录", [])
@@ -245,7 +341,7 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the CLI argument parser for work_l0_guard."""
     parser = argparse.ArgumentParser(
         prog="work_l0_guard",
-        description="Optional L0 invariant guard for MemDock work spaces.",
+        description="Optional L0/L1 hygiene guard for MemDock work spaces.",
     )
     parser.add_argument("--space-id", required=True, help="Target space identifier.")
     parser.add_argument("--space-root", required=True, help="Path to the space root directory.")
@@ -255,6 +351,11 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         choices=("create", "update", "delete"),
         help="Write action being guarded.",
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Escalate recommended L0/L1 metadata and review_due warnings to blocking errors.",
     )
     return parser
 
@@ -266,7 +367,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.action == "delete":
-        _log("INFO", f"Skipping L0 guard for delete action on space '{args.space_id}'.")
+        _log("INFO", f"Skipping guard for delete action on space '{args.space_id}'.")
         return 0
 
     space_root = Path(os.path.realpath(args.space_root))
@@ -277,8 +378,8 @@ def main(argv: list[str] | None = None) -> int:
         _log("ERROR", "Card path is outside the provided space root.")
         return 2
 
-    if len(rel_path.parts) < 2 or rel_path.parts[0] not in _L0_DIRS:
-        _log("INFO", "Card is outside managed L0 directories; guard skipped.")
+    if len(rel_path.parts) < 2 or rel_path.parts[0] not in _MANAGED_GUARD_DIRS:
+        _log("INFO", "Card is outside managed L0/L1 directories; guard skipped.")
         return 0
 
     managed_dir = rel_path.parts[0]
@@ -290,7 +391,9 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     frontmatter, body = _parse_frontmatter_and_body(text)
-    errors, warnings = _check_card(managed_dir, raw_bytes, frontmatter, body)
+    errors, warnings = _check_card(
+        managed_dir, raw_bytes, frontmatter, body, strict=bool(args.strict)
+    )
 
     for warning in warnings:
         _log("WARN", warning)
@@ -299,7 +402,7 @@ def main(argv: list[str] | None = None) -> int:
             _log("ERROR", err)
         return 2
 
-    _log("INFO", f"L0 guard passed for '{managed_dir}' ({len(warnings)} warning(s)).")
+    _log("INFO", f"Work guard passed for '{managed_dir}' ({len(warnings)} warning(s)).")
     return 0
 
 

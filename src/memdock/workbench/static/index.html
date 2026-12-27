@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/static/styles.css">
 </head>
 <body>
+  <a href="#view-root" id="skip-to-main" class="skip-link">跳至正文</a>
   <div id="auth-gate" class="fullscreen-overlay" hidden>
     <div class="overlay-card">
       <div class="overlay-head">
@@ -52,7 +53,7 @@
         </div>
       </div>
 
-      <button type="button" id="btn-cmd-palette" class="cmd-trigger" aria-haspopup="dialog">
+      <button type="button" id="btn-cmd-palette" class="cmd-trigger" aria-haspopup="dialog" aria-expanded="false">
         <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
           <circle cx="11" cy="11" r="7"></circle>
           <path d="M21 21l-4.35-4.35"></path>
@@ -62,7 +63,7 @@
       </button>
 
       <nav class="nav-list" id="main-nav">
-        <button type="button" class="nav-item is-active" data-view="dashboard">
+        <button type="button" class="nav-item is-active" data-view="dashboard" aria-current="page">
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="3" y="3" width="7" height="9" rx="1.5"></rect>
             <rect x="14" y="3" width="7" height="5" rx="1.5"></rect>
@@ -157,7 +158,7 @@
           <circle cx="11" cy="11" r="7"></circle>
           <path d="M21 21l-4.35-4.35"></path>
         </svg>
-        <input id="cmd-palette-input" type="search" class="cmd-input" autocomplete="off" spellcheck="false" placeholder="搜索记忆、联系人、摘要或执行快捷操作...">
+        <input id="cmd-palette-input" type="search" class="cmd-input" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="cmd-palette-list" autocomplete="off" spellcheck="false" placeholder="搜索记忆、联系人、摘要或执行快捷操作...">
         <kbd class="kbd-hint">Esc</kbd>
       </div>
       <div id="cmd-palette-list" class="cmd-list" role="listbox"></div>
@@ -183,7 +184,7 @@
     </div>
   </div>
 
-  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+  <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="false"></div>
 
   <script type="module" src="/static/app.js"></script>
 </body>

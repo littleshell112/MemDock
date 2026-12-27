@@ -45,7 +45,7 @@ uv run memdock bench --card-count 154 --repeats 40 --json
 | `memdock verify` | 校验所有已绑定工作区的配置与客户端对齐状态（含附加 Hub 配置一致性） |
 | `memdock doctor` | 离线健康诊断（`config.toml`、读写闸、`FROZEN`、锁文件、`people/` 与 `user/digest/` 计数与重复 ID、回收站/备份计数及客户端对齐） |
 | `memdock overview` | 离线汇总各空间、人脉库与全局摘要状态（可选 `--spaces`、`--write-catalog` 写入只读派生总目录 `<MEMORY_HOME>/user/catalog.md`） |
-| `memdock dream-audit` | 严格只读的离线“做梦雷达”审计（扫描近期变更、逾期复核、陈旧活跃 L0、待核验人脉、失效引用与重名卡片） |
+| `memdock dream-audit` | 严格只读的离线“做梦雷达”审计（扫描近期变更、逾期复核、按 `business_fact_as_of` 判定的陈旧 `active` L0、温和元数据提醒、待核验人脉、失效引用与重名卡片） |
 | `memdock trash list\|restore` | 查看与恢复 `private/trash/` 中软删除的卡片（`restore` 自动读取 `.meta.json` `entity_kind` 分流恢复至空间、`people/` 或 `user/digest/`） |
 | `memdock backups list\|restore` | 查看与恢复 `private/backups/` 中的写前快照（`restore` 支持 `--target-kind {space,people,digest}`，仅 `space` 需要 `--space-id`） |
 | `memdock unlock` / `memdock unfreeze` | 清理死亡 PID 残留锁 / 人工核验后解除 `FROZEN` 冻结哨兵 |
@@ -132,7 +132,7 @@ client = "codex"
 | --- | --- | --- |
 | `general`（默认） | 无 | 通用轻量化个人知识库 |
 | `office-daily` | `topic`, `owner`, `review_due`, `source` | `memdock init --office-default` 默认预设，适合日常办公记录、会议结论与待跟进事项 |
-| `work-projects` | `project`, `scope_type`, `scope_id`, `project_id`, `owner`, `review_due`, `fact_status`, `evidence_status`, `authority`, `closed_at`, `closure_evidence`, `support_trigger`, `superseded_by` | 结构化工作项目记忆；默认不启用中文 L0 守卫，如需启用请显式加 `--with-l0-guard` |
+| `work-projects` | `project`, `scope_type`, `scope_id`, `project_id`, `owner`, `review_due`, `fact_status`, `evidence_status`, `authority`, `closed_at`, `closure_evidence`, `support_trigger`, `superseded_by` | 结构化工作项目记忆（支持 5 态 L0：`active` / `on_hold` / `support_on_demand` / `closed` / `archived`）；默认不启用守卫，加 `--with-l0-guard` 启用可选 L0/L1 守卫（扩展字段默认软告警不打断写入，传 `--strict` 才硬拦截） |
 | `personal-life` | `category`, `person`, `event_date` | 高隐私个人计划、重要联系人与生活节点 |
 | `investing` | `ticker`, `thesis_status`, `horizon`, `risk_level` | 投研与投资逻辑跟踪，强调严格 `business_fact_as_of` 与防外泄 |
 
@@ -230,11 +230,16 @@ memdock ui --no-browser --no-auto-shutdown --shortcut-dir /path/to/dir --json
 
 ### 5 个办公视图
 
-1. **总览与体检（Overview & Health）**：空间 KPI、空 `<MEMORY_HOME>` 一键初始化默认个人办公空间（`POST /api/setup/office-default`）、`dream-audit` 体检雷达、一键清理过期锁 / 解除 `FROZEN`、导出只读 `user/catalog.md`。
-2. **记忆与资料（Memories & Notes）**：按办公语义展示 `L0`（进行中待办）、`L1`（重要结论与共识）、`L2`（参考资料与归档），支持检索、结构化新增/编辑、`base_version` 冲突提示（409）、安全 Markdown 预览（`<private>` 默认折叠）、软删除至回收站。
+1. **总览与体检（Overview & Health）**：空间 KPI、空 `<MEMORY_HOME>` 一键初始化默认个人办公空间（`POST /api/setup/office-default`）、`dream-audit` 体检雷达（含 `business_fact_as_of` 优先停滞判定与温和元数据提醒）、一键清理过期锁 / 解除 `FROZEN`、导出只读 `user/catalog.md`。
+2. **记忆与资料（Memories & Notes）**：按办公语义展示 `L0`（进行中待办，支持 5 态语义徽章：`active`/`on_hold`/`support_on_demand`/`closed`/`archived`）、`L1`（重要结论与共识）、`L2`（参考资料与归档），将 `#标签` 与结构化扩展字段胶囊清晰分流，支持检索、结构化新增/编辑、`base_version` 冲突提示（409）、安全 Markdown 预览（`<private>` 默认折叠）、软删除至回收站。
 3. **人脉通讯录（People）**：检索与管理 `people/p_*.md`（含别名、消歧线索、核验状态与动态反链），直接绕过 AI-only `[people].read_only`。
 4. **摘要与画像（Digest & Profile）**：维护 `user/digest/` 的 `active`/`periodic` 摘要卡；以**只读**方式浏览 `user_profile`（`ProfileStore.read_profile_for_workbench()` 返回活跃条目、待核验/过期条目与源状态，不暴露物理路径）。
 5. **设置与恢复（Settings & Recovery）**：切换 AI-only `read_only` 开关与 `people_access`（经 `config.lock` + `private/backups/config/` 原子落盘）、获取一等客户端全局粘贴片段（`office_rw` / `hub_ro`）、安装桌面快捷方式、浏览与恢复回收站及写前快照（**含 `config/*.toml` 配置快照恢复**）。
+
+### 键盘效率与无障碍设计
+
+- **高效快捷键**：`Ctrl/Cmd+K` 全局快速跳转、`/` 聚焦当前视图搜索框、`j` / `k`（或列表内 `↑` / `↓`）快速切换卡片/联系人/摘要、`Ctrl/Cmd+S` 保存表单、`Esc` 关闭弹窗或命令面板。
+- **WCAG 2.2 AA 细节**：亮/暗色次要文字均达到 ≥ 4.5:1 对比度；弹窗与命令面板支持 `Tab` 焦点锁定与关闭焦点归还；顶部提供「跳至正文」跳转链接与 `scroll-padding-top` 防遮挡；所有视图在 375px 窄屏下零水平溢出。
 
 ### 无感本机安全与生命周期
 

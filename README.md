@@ -84,12 +84,12 @@ memdock doctor --json
 `memdock ui` (aliases: `memdock workbench`, `memdock-ui`) opens a lightweight, zero-dependency local web UI for reviewing, searching, and editing your memory directly — with **zero background daemon** when closed:
 
 <p align="center">
-  <img alt="MemDock Local Web Workbench (English): Overview & Audit dashboard showing the 4-column metric strip (Spaces, Active To-Dos, Conclusions & Archive, People & Digests), Audit Radar, Memory Spaces list, Health & Locks diagnostics, Quick Jump palette trigger, and Stop Workbench button" src="https://raw.githubusercontent.com/littleshell112/MemDock/main/docs/assets/workbench-en.png" width="900">
+  <img alt="MemDock Local Web Workbench (English): Overview & Audit dashboard showing the 4-column metric strip (Spaces, Active To-Dos, Conclusions & Archive, People & Digests), Audit Radar with fact-date stale tracking and gentle metadata reminders, Memory Spaces list, Health & Locks diagnostics, Quick Jump palette trigger, and Stop Workbench button" src="https://raw.githubusercontent.com/littleshell112/MemDock/main/docs/assets/workbench-en.png" width="900">
 </p>
 
 - **One-click launch & auto-shutdown**: Single-instance reuse via `<MEMORY_HOME>/private/locks/workbench.json`, optional cross-platform desktop shortcut (`--install-shortcut`: Windows `.vbs`, macOS `.command`, Linux `.desktop`), F5-safe 8s tab-close grace period, and automatic exit when all tabs close or after idle timeout (no lingering tray process).
-- **5 office-ready views**: **Overview & Health** (KPIs, empty-home one-click onboarding, audit radar, unlock/unfreeze, `catalog.md` export), **Memories & Notes** (office-friendly L0/L1/L2 tabs, search, structured editing, version-conflict handling, soft-delete), **People** (contacts, aliases, disambiguation, cross-space backlinks), **Digest & Profile** (`active`/`periodic` digests + read-only `user_profile`), and **Settings & Recovery** (AI-only `read_only` toggles, Tier-1 copy-paste snippets, desktop shortcut install, trash & backup restore including `config/*.toml`).
-- **Chinese-first offline UI**: Instant **ZH / EN** language toggle, auto/light/dark themes, and **zero external CDN links** (100% bundled in the wheel via `importlib.resources`).
+- **5 office-ready views**: **Overview & Health** (KPIs, empty-home one-click onboarding, audit radar with `business_fact_as_of`-first staleness & gentle metadata reminders, unlock/unfreeze, `catalog.md` export), **Memories & Notes** (office-friendly L0/L1/L2 tabs, 5-state semantic status badges, structured metadata pills, search, structured editing, version-conflict handling, soft-delete), **People** (contacts, aliases, disambiguation, cross-space backlinks), **Digest & Profile** (`active`/`periodic` digests + read-only `user_profile`), and **Settings & Recovery** (AI-only `read_only` toggles, Tier-1 copy-paste snippets, desktop shortcut install, trash & backup restore including `config/*.toml`).
+- **Keyboard-first & WCAG AA offline UI**: Instant **ZH / EN** toggle, auto/light/dark WCAG AA themes, `Ctrl/Cmd+K` quick jump, `/` search focus, `j`/`k` list navigation, `Ctrl/Cmd+S` save, modal/palette focus traps, skip-to-main navigation, and **zero external CDN links** (100% bundled in the wheel via `importlib.resources`).
 - **Human-vs-AI write separation**: Direct human saves bypass AI-only `read_only` switches so you can pause AI writes without locking yourself out — while still running fail-closed `SECRET_DETECTED` scanning, `FileLock`, `base_version` checks, pre-write backups, and recoverable trash.
 - **Invisible localhost security**: Strictly binds `127.0.0.1:0` in a separate process (never mounted inside `server.py`), enforcing `Host` allowlist, `X-MemDock-Token` (`hmac.compare_digest` via URL fragment `#token=` scrubbed with `history.replaceState`), cross-site `Origin`/`Sec-Fetch-Site` blocking, strict CSP, zero raw HTML Markdown rendering, and collapsed-by-default `<private>` blocks.
 
@@ -220,7 +220,7 @@ Presets expand into explicit `allowed_extra_fields` in `config.toml` at `init`/`
 | --- | --- | --- |
 | `general` *(default)* | *(none)* | Lightweight personal knowledge base for any topic |
 | `office-daily` | `topic`, `owner`, `review_due`, `source` | Default preset for `memdock init --office-default`; lightweight daily office notes and follow-ups |
-| `work-projects` | `project`, `scope_type`, `scope_id`, `project_id`, `owner`, `review_due`, `fact_status`, `evidence_status`, `authority`, `closed_at`, `closure_evidence`, `support_trigger`, `superseded_by` | Structured project tracking; add `--with-l0-guard` for strict L0 section/todo checks |
+| `work-projects` | `project`, `scope_type`, `scope_id`, `project_id`, `owner`, `review_due`, `fact_status`, `evidence_status`, `authority`, `closed_at`, `closure_evidence`, `support_trigger`, `superseded_by` | Structured project tracking (5-state L0: `active` / `on_hold` / `support_on_demand` / `closed` / `archived`); add `--with-l0-guard` for optional L0/L1 hygiene checks (non-blocking warnings for extended fields by default; `--strict` to block) |
 | `personal-life` | `category`, `person`, `event_date` | High-privacy personal plans, contacts, and milestones |
 | `investing` | `ticker`, `thesis_status`, `horizon`, `risk_level` | Investment research with strict `business_fact_as_of` dating |
 
@@ -283,7 +283,7 @@ memdock ui                # Launch the on-demand local Web Workbench (add --inst
 memdock doctor            # Check config, read-only gates, locks, FROZEN sentinel, people/digest health, and client alignment
 memdock verify            # Verify all bound workspaces and client configs (including attached hubs)
 memdock overview --write-catalog   # Summarize spaces, people, and digests; write sanitized user/catalog.md
-memdock dream-audit --since 2026-12-01  # Offline read-only audit for recent changes, stale L0s, and broken links
+memdock dream-audit --since 2026-12-01  # Offline read-only audit (recent changes, fact-date stale L0s, metadata reminders, broken links)
 ```
 
 <details>

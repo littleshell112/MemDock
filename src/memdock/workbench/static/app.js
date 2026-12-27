@@ -24,6 +24,9 @@ const I18N = {
     brandSub: "个人记忆工作台",
     localStatus: "仅本机离线运行",
     quickSearch: "快速跳转...",
+    skipToMain: "跳至正文",
+    navAuditAria: "项待体检处理",
+    navTrashAria: "项位于回收站",
     cmdPlaceholder: "搜索记忆、联系人、摘要或执行快捷操作...",
     cmdFooterNav: "↑↓ 选择 · Enter 打开 · Esc 关闭",
     cmdEmpty: "未找到匹配结果",
@@ -98,10 +101,15 @@ const I18N = {
     auditAllGood: "未发现过期复核、长期未更新待办、未核实联系人或断链。",
     auditOverdue: "逾期复核",
     auditStaleL0: "长期未更新待办",
+    auditMetadataReminders: "元数据完善提醒",
+    auditNonDateReviewDue: "复核日期非 YYYY-MM-DD",
+    auditMissingFieldsPrefix: "建议补充",
     auditUnverifiedPeople: "待核实联系人",
     auditBrokenLinks: "失效引用与断链",
     auditDupTitles: "重复标题 / 重名",
     staleDaysUnit: "天未更新",
+    dateSourceAsOf: "核实日",
+    dateSourceUpdated: "维护日",
     lockDead: "过期死锁",
     lockLive: "运行中锁",
     noLocks: "当前无活跃锁",
@@ -166,6 +174,8 @@ const I18N = {
     factAsOf: "核实于",
     versionLabel: "版本",
     statusActive: "进行中",
+    statusOnHold: "暂挂等待",
+    statusSupportOnDemand: "按需支持",
     statusClosed: "已关闭",
     statusArchived: "已归档",
     valCurrent: "当前有效",
@@ -292,6 +302,9 @@ const I18N = {
     brandSub: "Memory Workbench",
     localStatus: "Local & Offline Only",
     quickSearch: "Quick jump...",
+    skipToMain: "Skip to main content",
+    navAuditAria: "audit items to review",
+    navTrashAria: "items in trash",
     cmdPlaceholder: "Search memories, people, digests, or run an action...",
     cmdFooterNav: "↑↓ Select · Enter Open · Esc Close",
     cmdEmpty: "No matching results",
@@ -366,10 +379,15 @@ const I18N = {
     auditAllGood: "No overdue reviews, stale active to-dos, unverified contacts, or broken links found.",
     auditOverdue: "Overdue Reviews",
     auditStaleL0: "Stale Active To-Dos",
+    auditMetadataReminders: "Metadata Reminders",
+    auditNonDateReviewDue: "Non-ISO review_due",
+    auditMissingFieldsPrefix: "Suggested",
     auditUnverifiedPeople: "Unverified People",
     auditBrokenLinks: "Broken Links",
     auditDupTitles: "Duplicate Titles / Names",
     staleDaysUnit: "days stale",
+    dateSourceAsOf: "fact date",
+    dateSourceUpdated: "updated",
     lockDead: "Stale Lock",
     lockLive: "Active Lock",
     noLocks: "No active locks",
@@ -434,6 +452,8 @@ const I18N = {
     factAsOf: "Verified",
     versionLabel: "Version",
     statusActive: "Active",
+    statusOnHold: "On Hold",
+    statusSupportOnDemand: "On-Demand Support",
     statusClosed: "Closed",
     statusArchived: "Archived",
     valCurrent: "Current",
@@ -678,6 +698,8 @@ function layerLabel(layer, full = false) {
 function statusLabel(raw) {
   const key = String(raw ?? "").trim().toLowerCase();
   if (key === "active") return t("statusActive");
+  if (key === "on_hold") return t("statusOnHold");
+  if (key === "support_on_demand") return t("statusSupportOnDemand");
   if (key === "closed") return t("statusClosed");
   if (key === "archived") return t("statusArchived");
   if (key === "current") return t("valCurrent");
@@ -685,6 +707,26 @@ function statusLabel(raw) {
   if (key === "historical") return t("valHistorical");
   if (key === "deprecated") return t("valDeprecated");
   return raw || "";
+}
+
+function renderStatusBadge(raw) {
+  const key = String(raw ?? "").trim().toLowerCase();
+  let cls = "badge";
+  let dot = "status-dot-muted";
+  if (key === "active" || key === "current") {
+    cls = "badge badge-ok";
+    dot = "status-dot-ok";
+  } else if (key === "on_hold") {
+    cls = "badge badge-warn";
+    dot = "status-dot-warn";
+  } else if (key === "support_on_demand") {
+    cls = "badge badge-accent";
+    dot = "status-dot-accent";
+  } else if (key === "deprecated") {
+    cls = "badge badge-danger";
+    dot = "status-dot-danger";
+  }
+  return `<span class="${cls}"><span class="status-dot ${dot}" aria-hidden="true"></span><span>${escapeHtml(statusLabel(raw))}</span></span>`;
 }
 
 function resolvePersonName(pid) {
@@ -1176,6 +1218,8 @@ function applyChromeTranslations() {
   document.title = state.lang === "en" ? "MemDock Workbench" : "MemDock 工作台";
   const brandSub = document.getElementById("brand-subtitle");
   if (brandSub) brandSub.textContent = t("brandSub");
+  const skipLink = document.getElementById("skip-to-main");
+  if (skipLink) skipLink.textContent = t("skipToMain");
   const localStatus = document.getElementById("sidebar-local-status");
   if (localStatus) localStatus.textContent = t("localStatus");
   const langBtn = document.getElementById("btn-lang");
@@ -1233,6 +1277,7 @@ function countAuditIssues(audit) {
   return (
     (audit.overdue_reviews?.length || 0) +
     (audit.stale_active_l0?.length || 0) +
+    (audit.metadata_reminders?.length || 0) +
     (audit.unverified_people?.length || 0) +
     (audit.broken_links?.length || 0) +
     (audit.duplicate_titles?.length || 0)
@@ -1250,11 +1295,13 @@ function updateSidebarBadges() {
   if (auditEl) {
     const count = countAuditIssues(state.dashboard?.dream_audit);
     auditEl.textContent = String(count);
+    auditEl.setAttribute("aria-label", `${count} ${t("navAuditAria")}`);
     auditEl.hidden = count === 0;
   }
   if (trashEl) {
     const count = state.dashboard?.doctor?.trash_count || 0;
     trashEl.textContent = String(count);
+    trashEl.setAttribute("aria-label", `${count} ${t("navTrashAria")}`);
     trashEl.hidden = count === 0;
   }
 }
@@ -1379,6 +1426,7 @@ function showToast(message, variant = "info", action = null) {
   if (!container) return;
   const el = document.createElement("div");
   el.className = `toast ${variant === "ok" ? "toast-ok" : variant === "error" ? "toast-error" : ""}`;
+  el.setAttribute("role", variant === "error" ? "alert" : "status");
   const msg = document.createElement("span");
   msg.textContent = message;
   el.appendChild(msg);
@@ -1401,15 +1449,58 @@ function showToast(message, variant = "info", action = null) {
 }
 
 let activeModalCancel = null;
+let modalReturnFocus = null;
+let cmdReturnFocus = null;
+
+function getFocusableElements(container) {
+  if (!container) return [];
+  return Array.from(
+    container.querySelectorAll(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )
+  ).filter((el) => el.offsetParent !== null && !el.closest("[hidden]"));
+}
+
+function trapFocusInContainer(container, event) {
+  if (event.key !== "Tab" || !container) return;
+  const focusables = getFocusableElements(container);
+  if (!focusables.length) {
+    event.preventDefault();
+    return;
+  }
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  const active = document.activeElement;
+  if (event.shiftKey) {
+    if (active === first || !container.contains(active)) {
+      event.preventDefault();
+      last.focus();
+    }
+  } else if (active === last || !container.contains(active)) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+function restoreFocus(el) {
+  if (el && el.isConnected && typeof el.focus === "function") {
+    try {
+      el.focus({ preventScroll: true });
+    } catch {
+      el.focus();
+    }
+  }
+}
 
 function openModal({ title, bodyHtml, buttons = [], onBind = null, onClose = null }) {
-  closeCommandPalette();
+  closeCommandPalette({ restore: false });
   const backdrop = document.getElementById("modal-root");
   const titleEl = document.getElementById("modal-title");
   const bodyEl = document.getElementById("modal-body");
   const footerEl = document.getElementById("modal-footer");
   if (!backdrop || !titleEl || !bodyEl || !footerEl) return;
 
+  modalReturnFocus = document.activeElement;
   titleEl.textContent = title;
   bodyEl.innerHTML = bodyHtml;
   footerEl.innerHTML = "";
@@ -1425,15 +1516,27 @@ function openModal({ title, bodyHtml, buttons = [], onBind = null, onClose = nul
   }
   backdrop.hidden = false;
   if (typeof onBind === "function") onBind(bodyEl);
+  const dialog = backdrop.querySelector(".modal-dialog");
+  const focusables = getFocusableElements(dialog);
+  const target = focusables.find((el) => el.id !== "modal-close-btn") || focusables[0];
+  if (target) target.focus();
 }
 
-function closeModal() {
+function closeModal({ restore = true } = {}) {
   const backdrop = document.getElementById("modal-root");
+  const wasOpen = Boolean(backdrop && !backdrop.hidden);
   if (backdrop) backdrop.hidden = true;
   if (typeof activeModalCancel === "function") {
     const fn = activeModalCancel;
     activeModalCancel = null;
     fn();
+  }
+  if (wasOpen && restore) {
+    const prev = modalReturnFocus;
+    modalReturnFocus = null;
+    restoreFocus(prev);
+  } else if (!restore) {
+    modalReturnFocus = null;
   }
 }
 
@@ -1760,7 +1863,7 @@ function renderCommandPaletteList() {
     for (const item of grp.items) {
       const idx = flat.length;
       flat.push(item);
-      html += `<button type="button" class="cmd-row ${idx === state.cmdIndex ? "is-active" : ""}" role="option" aria-selected="${idx === state.cmdIndex ? "true" : "false"}" data-cmd-idx="${idx}">
+      html += `<button type="button" id="cmd-opt-${idx}" class="cmd-row ${idx === state.cmdIndex ? "is-active" : ""}" role="option" aria-selected="${idx === state.cmdIndex ? "true" : "false"}" data-cmd-idx="${idx}">
         <span class="cmd-row-main">
           <span class="badge">${escapeHtml(item.badge)}</span>
           <span class="cmd-row-title">${escapeHtml(item.title)}</span>
@@ -1773,11 +1876,20 @@ function renderCommandPaletteList() {
   if (state.cmdIndex >= flat.length) state.cmdIndex = Math.max(0, flat.length - 1);
   listEl.innerHTML = html || `<div class="list-empty">${escapeHtml(t("cmdEmpty"))}</div>`;
 
+  const inputEl = document.getElementById("cmd-palette-input");
+  if (inputEl) {
+    if (flat.length) {
+      inputEl.setAttribute("aria-activedescendant", `cmd-opt-${state.cmdIndex}`);
+    } else {
+      inputEl.removeAttribute("aria-activedescendant");
+    }
+  }
+
   listEl.querySelectorAll("[data-cmd-idx]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const idx = Number(btn.getAttribute("data-cmd-idx"));
       const item = state.cmdItems[idx];
-      closeCommandPalette();
+      closeCommandPalette({ restore: false });
       if (item && typeof item.run === "function") await item.run();
     });
   });
@@ -1791,13 +1903,16 @@ function renderCommandPaletteList() {
 async function openCommandPalette() {
   const backdrop = document.getElementById("cmd-palette-root");
   const input = document.getElementById("cmd-palette-input");
+  const trigger = document.getElementById("btn-cmd-palette");
   if (!backdrop || !input) return;
-  closeModal();
+  closeModal({ restore: false });
+  cmdReturnFocus = document.activeElement;
   state.cmdOpen = true;
   state.cmdQuery = "";
   state.cmdIndex = 0;
   input.value = "";
   backdrop.hidden = false;
+  if (trigger) trigger.setAttribute("aria-expanded", "true");
   renderCommandPaletteList();
   input.focus();
 
@@ -1814,10 +1929,20 @@ async function openCommandPalette() {
   }
 }
 
-function closeCommandPalette() {
+function closeCommandPalette({ restore = true } = {}) {
   const backdrop = document.getElementById("cmd-palette-root");
+  const trigger = document.getElementById("btn-cmd-palette");
+  const wasOpen = state.cmdOpen;
   if (backdrop) backdrop.hidden = true;
+  if (trigger) trigger.setAttribute("aria-expanded", "false");
   state.cmdOpen = false;
+  if (wasOpen && restore) {
+    const prev = cmdReturnFocus;
+    cmdReturnFocus = null;
+    restoreFocus(prev);
+  } else if (!restore) {
+    cmdReturnFocus = null;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -2040,7 +2165,10 @@ async function switchView(viewName, { reload = true } = {}) {
   clearSearchTimers();
   state.view = viewName;
   document.querySelectorAll(".nav-item").forEach((btn) => {
-    btn.classList.toggle("is-active", btn.getAttribute("data-view") === viewName);
+    const active = btn.getAttribute("data-view") === viewName;
+    btn.classList.toggle("is-active", active);
+    if (active) btn.setAttribute("aria-current", "page");
+    else btn.removeAttribute("aria-current");
   });
   updatePageHeader();
   if (reload) {
@@ -2100,6 +2228,8 @@ async function autoSelectFirstDigestIfNeeded() {
 
 async function refreshCurrentView() {
   clearSearchTimers();
+  const root = document.getElementById("view-root");
+  if (root) root.setAttribute("aria-busy", "true");
   try {
     await loadDashboard();
     if (state.view === "memories") {
@@ -2133,6 +2263,8 @@ async function refreshCurrentView() {
   } catch (err) {
     showToast(err.message || "Error loading data", "error");
     renderCurrentView();
+  } finally {
+    if (root) root.removeAttribute("aria-busy");
   }
 }
 
@@ -2316,6 +2448,7 @@ function renderDashboardView(root) {
   if (audit) {
     const overdue = audit.overdue_reviews || [];
     const staleL0 = audit.stale_active_l0 || [];
+    const metaReminders = audit.metadata_reminders || [];
     const unverified = audit.unverified_people || [];
     const broken = audit.broken_links || [];
     const dupes = audit.duplicate_titles || [];
@@ -2341,11 +2474,36 @@ function renderDashboardView(root) {
           <div class="audit-section-head"><span>${escapeHtml(t("auditStaleL0"))}</span><span class="badge badge-warn">${staleL0.length}</span></div>
           ${staleL0
             .map(
-              (item) => `<button type="button" class="audit-item" data-jump-card-space="${escapeHtml(item.space_id)}" data-jump-card-id="${escapeHtml(item.id)}">
+              (item) => {
+                const srcLabel =
+                  item.date_source === "business_fact_as_of"
+                    ? ` · ${escapeHtml(t("dateSourceAsOf"))}`
+                    : item.date_source === "updated"
+                      ? ` · ${escapeHtml(t("dateSourceUpdated"))}`
+                      : "";
+                return `<button type="button" class="audit-item" data-jump-card-space="${escapeHtml(item.space_id)}" data-jump-card-id="${escapeHtml(item.id)}">
                 <span class="audit-item-title">${escapeHtml(item.title)}</span>
-                <span class="audit-item-meta"><span>${escapeHtml(item.space_id)} · ${escapeHtml(item.days_stale)} ${escapeHtml(t("staleDaysUnit"))}</span><span class="audit-item-arrow">${ICON_ARROW_RIGHT}</span></span>
-              </button>`
+                <span class="audit-item-meta"><span>${escapeHtml(item.space_id)} · ${escapeHtml(item.days_stale)} ${escapeHtml(t("staleDaysUnit"))}${srcLabel}</span><span class="audit-item-arrow">${ICON_ARROW_RIGHT}</span></span>
+              </button>`;
+              }
             )
+            .join("")}
+        </div>`);
+      }
+      if (metaReminders.length) {
+        sections.push(`<div class="audit-section">
+          <div class="audit-section-head"><span>${escapeHtml(t("auditMetadataReminders"))}</span><span class="badge">${metaReminders.length}</span></div>
+          ${metaReminders
+            .map((item) => {
+              const detail =
+                item.kind === "non_date_review_due"
+                  ? `${t("auditNonDateReviewDue")}: ${item.review_due || ""}`
+                  : `${t("auditMissingFieldsPrefix")}: ${(item.missing_fields || []).join(", ")}`;
+              return `<button type="button" class="audit-item" data-jump-card-space="${escapeHtml(item.space_id)}" data-jump-card-id="${escapeHtml(item.id)}">
+                <span class="audit-item-title">${escapeHtml(item.title)}</span>
+                <span class="audit-item-meta"><span>${escapeHtml(item.space_id)} · ${escapeHtml(detail)}</span><span class="audit-item-arrow">${ICON_ARROW_RIGHT}</span></span>
+              </button>`;
+            })
             .join("")}
         </div>`);
       }
@@ -2645,17 +2803,17 @@ function renderCardDetailOrEditor() {
       )
       .join("");
     const extraRows = Object.entries(card.extra_fields || {})
-      .map(
-        ([k, v]) =>
-          `<span class="badge"><span class="mono">${escapeHtml(k)}</span>: ${escapeHtml(Array.isArray(v) ? v.join(", ") : v)}</span>`
-      )
+      .map(([k, v]) => {
+        const display = Array.isArray(v) ? v.join(", ") : String(v);
+        return `<span class="meta-kv" title="${escapeHtml(`${k}: ${display}`)}"><span class="meta-kv-key">${escapeHtml(k)}</span><span class="meta-kv-val">${escapeHtml(display)}</span></span>`;
+      })
       .join("");
 
     return `<article class="detail-sheet">
       <div class="detail-header-bar">
         <div class="row-wrap">
           <span class="badge badge-accent">${escapeHtml(layerLabel(card.layer, true))}</span>
-          <span class="badge">${escapeHtml(statusLabel(card.status_summary))}</span>
+          ${renderStatusBadge(card.status_summary)}
           ${visBadge}
           ${card.has_private_blocks ? `<span class="badge badge-private">${ICON_LOCK} ${escapeHtml(t("privateBlockBadge"))}</span>` : ""}
         </div>
@@ -2752,6 +2910,8 @@ function renderCardDetailOrEditor() {
               <label for="card-lifecycle">${escapeHtml(t("lifecycleLabel"))}</label>
               <select id="card-lifecycle" class="select">
                 <option value="active" ${d.lifecycle === "active" ? "selected" : ""}>${escapeHtml(t("statusActive"))}</option>
+                <option value="on_hold" ${d.lifecycle === "on_hold" ? "selected" : ""}>${escapeHtml(t("statusOnHold"))}</option>
+                <option value="support_on_demand" ${d.lifecycle === "support_on_demand" ? "selected" : ""}>${escapeHtml(t("statusSupportOnDemand"))}</option>
                 <option value="closed" ${d.lifecycle === "closed" ? "selected" : ""}>${escapeHtml(t("statusClosed"))}</option>
                 <option value="archived" ${d.lifecycle === "archived" ? "selected" : ""}>${escapeHtml(t("statusArchived"))}</option>
               </select>
@@ -2852,7 +3012,7 @@ function renderMemoriesView(root) {
             <div class="list-item-foot">
               <span class="badge ${item.visibility === "shareable" ? "badge-ok" : "badge-private"}">${escapeHtml(item.visibility === "shareable" ? t("visShareable") : t("visPrivate"))}</span>
               ${item.has_private_blocks ? `<span class="badge badge-private">${escapeHtml(t("privateBlockBadge"))}</span>` : ""}
-              ${!item.is_active ? `<span class="badge">${escapeHtml(statusLabel(item.status_summary))}</span>` : ""}
+              ${!item.is_active || (item.layer === "L0" && item.status_summary && item.status_summary !== "active") ? renderStatusBadge(item.status_summary) : ""}
             </div>
           </button>`;
         })
@@ -4895,6 +5055,10 @@ function initApp() {
     }
 
     if (state.cmdOpen) {
+      if (e.key === "Tab") {
+        trapFocusInContainer(document.querySelector("#cmd-palette-root .cmd-dialog"), e);
+        return;
+      }
       if (e.key === "Escape") {
         e.preventDefault();
         closeCommandPalette();
@@ -4920,10 +5084,89 @@ function initApp() {
         const item = state.cmdItems[state.cmdIndex];
         if (item && typeof item.run === "function") {
           e.preventDefault();
-          closeCommandPalette();
+          closeCommandPalette({ restore: false });
           await item.run();
         }
         return;
+      }
+    }
+
+    const modalBackdrop = document.getElementById("modal-root");
+    const modalOpen = Boolean(modalBackdrop && !modalBackdrop.hidden);
+    if (modalOpen) {
+      if (e.key === "Tab") {
+        trapFocusInContainer(modalBackdrop.querySelector(".modal-dialog"), e);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeModal();
+        return;
+      }
+      return;
+    }
+
+    const tag = (e.target && e.target.tagName ? e.target.tagName.toLowerCase() : "");
+    const inEditable =
+      tag === "input" ||
+      tag === "textarea" ||
+      tag === "select" ||
+      Boolean(e.target && e.target.isContentEditable);
+
+    if (!inEditable && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (e.key === "/") {
+        const searchId =
+          state.view === "memories"
+            ? "mem-search-input"
+            : state.view === "people"
+              ? "ppl-search-input"
+              : state.view === "digest"
+                ? "dg-search-input"
+                : "";
+        const searchEl = searchId ? document.getElementById(searchId) : null;
+        if (searchEl) {
+          e.preventDefault();
+          searchEl.focus();
+          searchEl.select?.();
+          return;
+        }
+        e.preventDefault();
+        await openCommandPalette();
+        return;
+      }
+
+      const inListPane = Boolean(e.target && e.target.closest && e.target.closest(".list-pane"));
+      const stepDelta =
+        e.key === "j" || (inListPane && e.key === "ArrowDown")
+          ? 1
+          : e.key === "k" || (inListPane && e.key === "ArrowUp")
+            ? -1
+            : 0;
+      if (stepDelta !== 0) {
+        const selector =
+          state.view === "memories" && !state.memEditing
+            ? "[data-select-card]"
+            : state.view === "people" && !state.peopleEditing
+              ? "[data-select-person]"
+              : state.view === "digest" && !state.digestEditing
+                ? "[data-select-digest]"
+                : "";
+        if (selector) {
+          const items = Array.from(document.querySelectorAll(selector));
+          if (items.length) {
+            e.preventDefault();
+            const curIdx = items.findIndex((el) => el.classList.contains("is-selected"));
+            const nextIdx =
+              curIdx < 0
+                ? 0
+                : Math.max(0, Math.min(items.length - 1, curIdx + stepDelta));
+            if (nextIdx !== curIdx || curIdx < 0) {
+              items[nextIdx].click();
+              items[nextIdx].scrollIntoView?.({ block: "nearest" });
+            }
+          }
+          return;
+        }
       }
     }
 

@@ -21,7 +21,9 @@ MANAGED_DIR_TO_LAYER: dict[str, str] = {
     "L2": "L2",
 }
 L0_CLOSED_LIFECYCLES: frozenset[str] = frozenset({"closed", "archived"})
-L0_VALID_LIFECYCLES: frozenset[str] = frozenset({"active", "closed", "archived"})
+L0_VALID_LIFECYCLES: frozenset[str] = frozenset(
+    {"active", "on_hold", "support_on_demand", "closed", "archived"}
+)
 L1_VALID_VALIDITY: frozenset[str] = frozenset(
     {"current", "superseded", "historical", "deprecated"}
 )

@@ -83,12 +83,12 @@ memdock doctor --json
 `memdock ui`（别名：`memdock workbench`、`memdock-ui`）提供零依赖的本地可视化记忆工作台，**平时零常驻后台进程**：
 
 <p align="center">
-  <img alt="MemDock 本地轻量 Web 工作台（简体中文）：暖纸墨韵界面下的记忆与资料视图，展示空间筛选、办公语义分类（待办/结论/归档）、搜索与脱敏摘要、解析为真实姓名的关联人脉芯片、任务复选框、默认折叠的私密内容块、Ctrl+K 快速跳转与右上角一键关闭工作台按钮" src="https://raw.githubusercontent.com/littleshell112/MemDock/main/docs/assets/workbench-zh.png" width="900">
+  <img alt="MemDock 本地轻量 Web 工作台（简体中文）：暖纸墨韵界面下的记忆与资料视图，展示 5 态语义徽章（进行中/暂挂等待/按需支持）、标签与结构化元数据胶囊、解析为真实姓名的关联人脉芯片、任务复选框、默认折叠的私密内容块、Ctrl+K 快速跳转与右上角一键关闭工作台按钮" src="https://raw.githubusercontent.com/littleshell112/MemDock/main/docs/assets/workbench-zh.png" width="900">
 </p>
 
 - **一键打开、关页自停**：通过 `<MEMORY_HOME>/private/locks/workbench.json` 实现单实例复用，可选 `--install-shortcut` 生成跨平台桌面快捷方式（Windows `.vbs`、macOS `.command`、Linux `.desktop`）；内置 F5 刷新 8 秒宽限保护，全部标签页关闭或空闲超时后自动退出。
-- **5 个日常办公视图**：**总览与体检**（KPI、空库一键初始化默认办公空间、体检雷达、一键解锁/解冻、导出 `catalog.md`）、**记忆与资料**（办公语义 L0/L1/L2 视图、检索、结构化增改删与冲突处理）、**人脉通讯录**（联系人、别名/消歧、跨空间反链）、**摘要与画像**（可编辑 `active`/`periodic` 全局摘要 + 只读 `user_profile`）、**设置与恢复**（AI 写入只读开关、一等客户端全局粘贴片段、安装桌面快捷方式、回收站与含 `config/*.toml` 的备份恢复）。
-- **中文优先、完全离线**：默认简体中文界面（右上角一键切换 **EN** 与自动/亮色/暗色主题），**零外部 CDN**（静态资源全部随 wheel 打包并由 `importlib.resources` 读取）。
+- **5 个日常办公视图**：**总览与体检**（KPI、空库一键初始化默认办公空间、`business_fact_as_of` 优先停滞与温和元数据体检雷达、一键解锁/解冻、导出 `catalog.md`）、**记忆与资料**（办公语义 L0/L1/L2 视图、5 态语义状态徽章、结构化元数据胶囊、检索、结构化增改删与冲突处理）、**人脉通讯录**（联系人、别名/消歧、跨空间反链）、**摘要与画像**（可编辑 `active`/`periodic` 全局摘要 + 只读 `user_profile`）、**设置与恢复**（AI 写入只读开关、一等客户端全局粘贴片段、安装桌面快捷方式、回收站与含 `config/*.toml` 的备份恢复）。
+- **中文优先、键盘高效与 WCAG AA 离线界面**：默认简体中文界面（一键切换 **EN** 与自动/亮色/暗色高对比主题），支持 `Ctrl/Cmd+K` 快速跳转、`/` 聚焦搜索、`j`/`k` 列表切换、`Ctrl/Cmd+S` 保存、弹窗焦点锁定与跳至正文，**零外部 CDN**（静态资源全部随 wheel 打包并由 `importlib.resources` 读取）。
 - **人与 AI 权限分离**：你在工作台里的直接编辑会绕过仅约束 AI 的 `read_only` 开关（随时暂停 AI 写入而不影响自己整理），同时照常经过 `SECRET_DETECTED` 密钥拦截、`FileLock`、`base_version` 乐观锁、写前备份与可恢复回收站。
 - **无感本机安全**：独立进程严格绑定 `127.0.0.1:0`（绝不挂载在 `server.py`），强制 `Host` 白名单、`X-MemDock-Token`（`hmac.compare_digest`，通过 `#token=` 传入并由 `history.replaceState` 立即擦除）、拒绝跨站 `Origin`/`Sec-Fetch-Site`、严格 CSP、零 Raw HTML 防 XSS，且 `<private>` 块默认折叠隐藏。
 
@@ -219,7 +219,7 @@ memdock init --workspace /path/to/repo --space-id dev --client generic
 | --- | --- | --- |
 | `general` *（默认）* | *（无）* | 适合任意主题的轻量个人知识库 |
 | `office-daily` | `topic`, `owner`, `review_due`, `source` | `memdock init --office-default` 默认预设，适合日常办公记录与待跟进事项 |
-| `work-projects` | `project`, `scope_type`, `scope_id`, `project_id`, `owner`, `review_due`, `fact_status`, `evidence_status`, `authority`, `closed_at`, `closure_evidence`, `support_trigger`, `superseded_by` | 结构化项目推进记录；加传 `--with-l0-guard` 可启用严格 L0 章节与待办上限守卫 |
+| `work-projects` | `project`, `scope_type`, `scope_id`, `project_id`, `owner`, `review_due`, `fact_status`, `evidence_status`, `authority`, `closed_at`, `closure_evidence`, `support_trigger`, `superseded_by` | 结构化项目推进记录（支持 5 态 L0：`active` / `on_hold` / `support_on_demand` / `closed` / `archived`）；加传 `--with-l0-guard` 可启用可选 L0/L1 规范守卫（扩展字段默认软告警不打断写入，`--strict` 可硬拦截） |
 | `personal-life` | `category`, `person`, `event_date` | 高隐私个人计划、重要联系人与生活节点 |
 | `investing` | `ticker`, `thesis_status`, `horizon`, `risk_level` | 投研与逻辑跟踪，强调 `business_fact_as_of` 日期标注 |
 
@@ -282,7 +282,7 @@ memdock ui                # 启动按需本地轻量 Web 工作台（加 --insta
 memdock doctor            # 检查配置、只读开关、锁、FROZEN 标志、people/digest 健康度与客户端对齐
 memdock verify            # 校验全部已绑定工作区与客户端配置（含附加 Hub）
 memdock overview --write-catalog   # 汇总空间、人脉与摘要，并原子写入只读 user/catalog.md
-memdock dream-audit --since 2026-12-01  # 严格只读离线审计（近期变更、陈旧 L0、失效引用）
+memdock dream-audit --since 2026-12-01  # 严格只读离线审计（近期变更、核实日陈旧 L0、元数据提醒、失效引用）
 ```
 
 <details>

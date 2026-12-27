@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **5-state L0 lifecycle (`cards.py`, `writer.py`, `server.py`, `presets.py`, `workbench/static/app.js`)**:
+  - Extended `L0_VALID_LIFECYCLES` to `active`, `on_hold`, `support_on_demand`, `closed`, and `archived`.
+  - `active`, `on_hold`, and `support_on_demand` remain in `L0_Active` and visible in default active search; only `closed` and `archived` auto-move to `L0_Closed`.
+  - Normalized `lifecycle` / `validity` casing on writes and ensured `create` in split-directory spaces places directly-closed L0 cards into `L0_Closed`.
+  - Updated `work-projects` preset guidance (EN/ZH) with concise 5-state usage guidance while keeping `general` and `office-daily` lean.
+  - Updated Local Web Workbench with 5-state lifecycle dropdown/badges (`暂挂等待` / `On Hold`, `按需支持` / `On-Demand Support`) and subtle list badges for non-`active` L0 items.
+- **Local Web Workbench UX, accessibility, and visual hierarchy polish (`src/memdock/workbench/static/{index.html,styles.css,app.js}`)**:
+  - Upgraded light/dark `--text-muted` contrast ratios to exceed WCAG 2.2 AA (>= 4.5:1 across sidebar, canvas, and muted surfaces).
+  - Added semantic status badges (`renderStatusBadge`) pairing color, status dot, and text across all 5 L0 lifecycles and L1 validities, plus distinct `.meta-kv` key-value pills separating structured metadata from `#tags` with overflow truncation disclosure.
+  - Hardened keyboard & screen-reader ergonomics: modal and command-palette `Tab` focus traps with focus restoration on close, `aria-activedescendant` combobox wiring, `skip-to-main` link, `scroll-padding-top` to prevent sticky topbar focus occlusion, `aria-current="page"`, `aria-busy` on view loads, contextual badge `aria-label`s, `role="alert"`/`role="status"` toasts, `/` quick-search focus, `j`/`k` (and list `↑`/`↓`) item stepping, and <= 480px single-column responsive KPI fallback.
+- **Zero-friction L0/L1 work guard & gentle `dream-audit` reminders (`bundled/work_l0_guard.py`, `templates/guards/work_l0_guard.py`, `overview.py`, `workbench/static/app.js`)**:
+  - Extended `work_l0_guard.py` to support 5-state L0 lifecycles plus non-blocking `[WARN]` diagnostics by default for recommended L0/L1 metadata (`owner`, `lifecycle`, `closed_at`/`closure_evidence`/`support_trigger`, L1 `fact_status`/`evidence_status`/`project|scope_id`) and non-ISO `review_due`; added optional `--strict` flag to escalate those checks to blocking errors.
+  - Added `metadata_reminders` to `memdock dream-audit` and Workbench Audit Radar (flagging non-ISO `review_due` on active cards, and missing `work-projects` metadata only in `work-projects` spaces).
+
+### Changed
+- **Stricter, lower-noise `stale_active_l0` detection (`overview.py`, `workbench/static/app.js`)**:
+  - Limited `stale_active_l0` checks strictly to `lifecycle == "active"` L0 cards (excluding `on_hold` and `support_on_demand`).
+  - Evaluated staleness from `business_fact_as_of` first, falling back to `updated`, and never using file `mtime`; attached `date_source` (`business_fact_as_of` or `updated`) to each item and displayed it in the Workbench Audit Radar.
+
 ## [0.5.1] - 2026-12-27
 
 ### Changed

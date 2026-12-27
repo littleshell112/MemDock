@@ -20,12 +20,14 @@ from typing import Any
 
 from memdock.adapters import (
     VALID_LANGS,
+    _resolve_workbuddy_mcp_path,
     apply_attached_hub_adapter,
     apply_client_adapter,
     apply_standalone_hub_adapter,
     build_hub_rules_markdown,
     build_hub_snippet,
     default_server_name,
+    inspect_binding_write_policy,
     resolve_python_executable,
     verify_client_alignment,
 )
@@ -35,6 +37,8 @@ from memdock.config import (
     VALID_CLIENTS,
     VALID_PEOPLE_ACCESS,
     VALID_STORAGE_MODES,
+    HubConfig,
+    SpaceBinding,
     canonical_key,
     canonical_path,
     load_config,
@@ -42,10 +46,11 @@ from memdock.config import (
 )
 from memdock.errors import ErrorCode, MemDockError
 from memdock.presets import PRESETS, get_preset
+from memdock.writer import FileLock, _atomic_write_bytes
 
 _SPACE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _VALID_WRITE_POLICIES = ("ask_all", "ask_delete_only", "auto")
-_ATTACHABLE_CLIENTS = frozenset({"antigravity", "codex", "claude-code", "cursor"})
+_ATTACHABLE_CLIENTS = frozenset({"antigravity", "codex", "workbuddy", "claude-code", "cursor"})
 _HOOK_MATCHER = "call_mcp_tool|mem_index|mem_read|mem_write|.*mem_(index|read|write)"
 _DEFAULT_HOOK_TIMEOUT = 10
 
@@ -202,6 +207,10 @@ def _atomic_write_text(path: Path, content: str) -> None:
                 tmp_path.unlink(missing_ok=True)
             except OSError:
                 pass
+
+
+def _config_lock_path(mem_home_canon: Path) -> Path:
+    return mem_home_canon / "private" / "locks" / "config.lock"
 
 
 def _backup_config_toml(memory_home: Path, cfg_path: Path) -> Path:
@@ -516,159 +525,160 @@ def bind_workspace(
     digest_config: dict[str, Any] | None = None
     bindings: list[dict[str, Any]] = []
 
-    config_existed = cfg_path.is_file()
-    prev_cfg_bytes: bytes | None = None
-    if config_existed:
-        (
-            global_read_only,
-            profile_read_only,
-            people_config,
-            digest_config,
-            bindings,
-            prev_cfg_bytes,
-        ) = _read_raw_config(cfg_path)
+    with FileLock(_config_lock_path(mem_home_canon)):
+        config_existed = cfg_path.is_file()
+        prev_cfg_bytes: bytes | None = None
+        if config_existed:
+            (
+                global_read_only,
+                profile_read_only,
+                people_config,
+                digest_config,
+                bindings,
+                prev_cfg_bytes,
+            ) = _read_raw_config(cfg_path)
 
-    existing_idx: int | None = None
-    for idx, b in enumerate(bindings):
-        b_ws = b.get("workspace")
-        b_sid = b.get("space_id")
-        ws_match = isinstance(b_ws, str) and canonical_key(Path(b_ws)) == ws_key
-        sid_match = isinstance(b_sid, str) and b_sid.lower() == slug
-        if ws_match and sid_match:
-            existing_idx = idx
-            continue
-        if ws_match or sid_match:
+        existing_idx: int | None = None
+        for idx, b in enumerate(bindings):
+            b_ws = b.get("workspace")
+            b_sid = b.get("space_id")
+            ws_match = isinstance(b_ws, str) and canonical_key(Path(b_ws)) == ws_key
+            sid_match = isinstance(b_sid, str) and b_sid.lower() == slug
+            if ws_match and sid_match:
+                existing_idx = idx
+                continue
+            if ws_match or sid_match:
+                raise MemDockError(
+                    ErrorCode.SPACE_UNBOUND,
+                    f"Binding conflict: workspace or space_id '{space_id}' already bound differently.",
+                )
+
+        if existing_idx is None:
+            _validate_space_id(space_id, allow_legacy_reserved=False)
+        elif not allow_update:
             raise MemDockError(
                 ErrorCode.SPACE_UNBOUND,
-                f"Binding conflict: workspace or space_id '{space_id}' already bound differently.",
+                f"Binding for space '{space_id}' already exists (pass allow_update=True to update).",
             )
 
-    if existing_idx is None:
-        _validate_space_id(space_id, allow_legacy_reserved=False)
-    elif not allow_update:
-        raise MemDockError(
-            ErrorCode.SPACE_UNBOUND,
-            f"Binding for space '{space_id}' already exists (pass allow_update=True to update).",
-        )
+        _ensure_memory_home_dirs(mem_home_canon, include_hub_dirs=False)
 
-    _ensure_memory_home_dirs(mem_home_canon, include_hub_dirs=False)
+        prev = bindings[existing_idx] if existing_idx is not None else {}
+        eff_memory_subdir: str | None = None
+        if norm_storage == "in_repo":
+            eff_memory_subdir = memory_subdir if memory_subdir is not None else ".memdock"
 
-    prev = bindings[existing_idx] if existing_idx is not None else {}
-    eff_memory_subdir: str | None = None
-    if norm_storage == "in_repo":
-        eff_memory_subdir = memory_subdir if memory_subdir is not None else ".memdock"
-
-    if people_access is not None:
-        eff_people_access = people_access
-    elif existing_idx is not None:
-        eff_people_access = str(prev.get("people_access", "none"))
-    else:
-        eff_people_access = "none"
-
-    preserved_hub_clients: list[str] = []
-    preserved_hub_allowed: list[str] | None = None
-    preserved_hub_exclude: list[str] = []
-    if existing_idx is not None:
-        raw_prev_hub_clients = prev.get("hub_clients")
-        if isinstance(raw_prev_hub_clients, list):
-            for c_item in raw_prev_hub_clients:
-                c_str = str(c_item)
-                if (
-                    c_str in eff_clients
-                    and c_str in _ATTACHABLE_CLIENTS
-                    and c_str not in preserved_hub_clients
-                ):
-                    preserved_hub_clients.append(c_str)
-        if preserved_hub_clients:
-            raw_prev_allowed = prev.get("hub_allowed_spaces")
-            if isinstance(raw_prev_allowed, list) and raw_prev_allowed:
-                preserved_hub_allowed = [str(x) for x in raw_prev_allowed]
-            raw_prev_exclude = prev.get("hub_exclude_spaces")
-            if isinstance(raw_prev_exclude, list) and raw_prev_exclude:
-                preserved_hub_exclude = [str(x) for x in raw_prev_exclude]
-
-    new_binding: dict[str, Any] = {
-        "workspace": str(ws_canon),
-        "space_id": space_id,
-        "read_only": read_only,
-        "storage_mode": norm_storage,
-        "preset": preset_obj.name,
-        "client": client,
-    }
-    if len(eff_clients) > 1:
-        new_binding["clients"] = list(eff_clients)
-    if eff_memory_subdir is not None:
-        new_binding["memory_subdir"] = eff_memory_subdir
-    if eff_people_access != "none":
-        new_binding["people_access"] = eff_people_access
-    if preserved_hub_clients:
-        new_binding["hub_clients"] = list(preserved_hub_clients)
-        if preserved_hub_allowed is not None:
-            new_binding["hub_allowed_spaces"] = list(preserved_hub_allowed)
-        if preserved_hub_exclude:
-            new_binding["hub_exclude_spaces"] = list(preserved_hub_exclude)
-
-    if allowed_extra_fields is not None:
-        eff_extra: list[str] | None = list(allowed_extra_fields)
-    elif existing_idx is not None and prev.get("allowed_extra_fields") and preset_obj.name == prev.get("preset", "general"):
-        eff_extra = list(prev["allowed_extra_fields"])
-    elif preset_obj.allowed_extra_fields:
-        eff_extra = list(preset_obj.allowed_extra_fields)
-    else:
-        eff_extra = None
-
-    if eff_extra:
-        new_binding["allowed_extra_fields"] = eff_extra
-
-    if guard_command is not None:
-        eff_guard: list[str] | None = list(guard_command)
-    elif with_l0_guard:
-        guard_path = mem_home_canon / "guards" / "work_l0_guard.py"
-        _atomic_write_text(guard_path, read_bundled_script("work_l0_guard.py"))
-        eff_guard = [str(python_exe), str(guard_path)]
-    else:
-        eff_guard = prev.get("guard_command")
-
-    if eff_guard:
-        new_binding["guard_command"] = list(eff_guard)
-
-    eff_timeout = (
-        guard_timeout_seconds
-        if guard_timeout_seconds is not None
-        else prev.get("guard_timeout_seconds")
-    )
-    if eff_timeout is not None and eff_guard:
-        new_binding["guard_timeout_seconds"] = int(eff_timeout)
-
-    if existing_idx is not None:
-        bindings[existing_idx] = new_binding
-    else:
-        bindings.append(new_binding)
-
-    if not read_only and global_read_only:
-        _log("WARN", "Flipping global read_only from true to false in config.toml.")
-        global_read_only = False
-
-    if config_existed:
-        _backup_config_toml(mem_home_canon, cfg_path)
-
-    cfg_text = _render_config_toml(
-        global_read_only,
-        profile_read_only,
-        bindings,
-        people_config=people_config,
-        digest_config=digest_config,
-    )
-    _atomic_write_text(cfg_path, cfg_text)
-
-    try:
-        validated_cfg = load_config(mem_home_canon)
-    except MemDockError:
-        if prev_cfg_bytes is not None:
-            cfg_path.write_bytes(prev_cfg_bytes)
+        if people_access is not None:
+            eff_people_access = people_access
+        elif existing_idx is not None:
+            eff_people_access = str(prev.get("people_access", "none"))
         else:
-            cfg_path.unlink(missing_ok=True)
-        raise
+            eff_people_access = "none"
+
+        preserved_hub_clients: list[str] = []
+        preserved_hub_allowed: list[str] | None = None
+        preserved_hub_exclude: list[str] = []
+        if existing_idx is not None:
+            raw_prev_hub_clients = prev.get("hub_clients")
+            if isinstance(raw_prev_hub_clients, list):
+                for c_item in raw_prev_hub_clients:
+                    c_str = str(c_item)
+                    if (
+                        c_str in eff_clients
+                        and c_str in _ATTACHABLE_CLIENTS
+                        and c_str not in preserved_hub_clients
+                    ):
+                        preserved_hub_clients.append(c_str)
+            if preserved_hub_clients:
+                raw_prev_allowed = prev.get("hub_allowed_spaces")
+                if isinstance(raw_prev_allowed, list) and raw_prev_allowed:
+                    preserved_hub_allowed = [str(x) for x in raw_prev_allowed]
+                raw_prev_exclude = prev.get("hub_exclude_spaces")
+                if isinstance(raw_prev_exclude, list) and raw_prev_exclude:
+                    preserved_hub_exclude = [str(x) for x in raw_prev_exclude]
+
+        new_binding: dict[str, Any] = {
+            "workspace": str(ws_canon),
+            "space_id": space_id,
+            "read_only": read_only,
+            "storage_mode": norm_storage,
+            "preset": preset_obj.name,
+            "client": client,
+        }
+        if len(eff_clients) > 1:
+            new_binding["clients"] = list(eff_clients)
+        if eff_memory_subdir is not None:
+            new_binding["memory_subdir"] = eff_memory_subdir
+        if eff_people_access != "none":
+            new_binding["people_access"] = eff_people_access
+        if preserved_hub_clients:
+            new_binding["hub_clients"] = list(preserved_hub_clients)
+            if preserved_hub_allowed is not None:
+                new_binding["hub_allowed_spaces"] = list(preserved_hub_allowed)
+            if preserved_hub_exclude:
+                new_binding["hub_exclude_spaces"] = list(preserved_hub_exclude)
+
+        if allowed_extra_fields is not None:
+            eff_extra: list[str] | None = list(allowed_extra_fields)
+        elif existing_idx is not None and prev.get("allowed_extra_fields") and preset_obj.name == prev.get("preset", "general"):
+            eff_extra = list(prev["allowed_extra_fields"])
+        elif preset_obj.allowed_extra_fields:
+            eff_extra = list(preset_obj.allowed_extra_fields)
+        else:
+            eff_extra = None
+
+        if eff_extra:
+            new_binding["allowed_extra_fields"] = eff_extra
+
+        if guard_command is not None:
+            eff_guard: list[str] | None = list(guard_command)
+        elif with_l0_guard:
+            guard_path = mem_home_canon / "guards" / "work_l0_guard.py"
+            _atomic_write_text(guard_path, read_bundled_script("work_l0_guard.py"))
+            eff_guard = [str(python_exe), str(guard_path)]
+        else:
+            eff_guard = prev.get("guard_command")
+
+        if eff_guard:
+            new_binding["guard_command"] = list(eff_guard)
+
+        eff_timeout = (
+            guard_timeout_seconds
+            if guard_timeout_seconds is not None
+            else prev.get("guard_timeout_seconds")
+        )
+        if eff_timeout is not None and eff_guard:
+            new_binding["guard_timeout_seconds"] = int(eff_timeout)
+
+        if existing_idx is not None:
+            bindings[existing_idx] = new_binding
+        else:
+            bindings.append(new_binding)
+
+        if not read_only and global_read_only:
+            _log("WARN", "Flipping global read_only from true to false in config.toml.")
+            global_read_only = False
+
+        if config_existed:
+            _backup_config_toml(mem_home_canon, cfg_path)
+
+        cfg_text = _render_config_toml(
+            global_read_only,
+            profile_read_only,
+            bindings,
+            people_config=people_config,
+            digest_config=digest_config,
+        )
+        _atomic_write_text(cfg_path, cfg_text)
+
+        try:
+            validated_cfg = load_config(mem_home_canon)
+        except MemDockError:
+            if prev_cfg_bytes is not None:
+                _atomic_write_bytes(cfg_path, prev_cfg_bytes)
+            else:
+                cfg_path.unlink(missing_ok=True)
+            raise
 
     # Create standard L0/L1/L2 under resolved space_root when brand new.
     space_root = validated_cfg.resolve_space_root(space_id)
@@ -687,7 +697,7 @@ def bind_workspace(
             if git_exclude is not None
             else (
                 norm_storage == "external"
-                or target_client in {"antigravity", "codex", "claude-code", "cursor"}
+                or target_client in {"antigravity", "codex", "workbuddy", "claude-code", "cursor"}
             )
         )
         target_output = None
@@ -846,6 +856,9 @@ def bind_hub_workspace(
             )
         elif client == "codex":
             planned.extend([".codex/config.toml", ".codex/memdock-rules.md"])
+        elif client == "workbuddy":
+            _, wb_mcp_rel = _resolve_workbuddy_mcp_path(ws_canon)
+            planned.extend([wb_mcp_rel, ".codebuddy/rules/memdock-hub.md"])
         elif client == "claude-code":
             planned.extend([".mcp.json", ".memdock-rules.md"])
         elif client == "cursor":
@@ -869,50 +882,62 @@ def bind_hub_workspace(
         }
 
     config_bootstrapped = False
-    if not config_existed:
-        _bootstrap_minimal_hub_config(
-            mem_home_canon,
-            people_read_only=people_read_only,
-            digest_read_only=digest_read_only,
-        )
-        config_bootstrapped = True
-    else:
-        _ensure_memory_home_dirs(mem_home_canon, include_hub_dirs=True)
-        if allow_update and (people_read_only is not None or digest_read_only is not None):
-            (
-                global_ro,
-                profile_ro,
-                people_cfg,
-                digest_cfg,
-                raw_bindings,
-                prev_cfg_bytes,
-            ) = _read_raw_config(cfg_path)
-            if people_read_only is not None:
-                people_cfg = dict(people_cfg or {})
-                people_cfg["read_only"] = bool(people_read_only)
-                if not people_read_only and global_ro:
-                    _log("WARN", "Flipping global read_only from true to false in config.toml.")
-                    global_ro = False
-            if digest_read_only is not None:
-                digest_cfg = dict(digest_cfg or {})
-                digest_cfg["read_only"] = bool(digest_read_only)
-                if not digest_read_only and global_ro:
-                    _log("WARN", "Flipping global read_only from true to false in config.toml.")
-                    global_ro = False
-            _backup_config_toml(mem_home_canon, cfg_path)
-            updated_text = _render_config_toml(
-                global_ro,
-                profile_ro,
-                raw_bindings,
-                people_config=people_cfg,
-                digest_config=digest_cfg,
+    with FileLock(_config_lock_path(mem_home_canon)):
+        if not cfg_path.is_file():
+            _bootstrap_minimal_hub_config(
+                mem_home_canon,
+                people_read_only=people_read_only,
+                digest_read_only=digest_read_only,
             )
-            _atomic_write_text(cfg_path, updated_text)
-            try:
-                load_config(mem_home_canon)
-            except MemDockError:
-                cfg_path.write_bytes(prev_cfg_bytes)
-                raise
+            config_bootstrapped = True
+        else:
+            if not config_existed:
+                cfg = load_config(mem_home_canon)
+                for b in cfg.bindings:
+                    if canonical_key(b.workspace) == ws_key:
+                        raise MemDockError(
+                            ErrorCode.INVALID_ARGUMENT,
+                            "Workspace is already bound in config.toml; use --attach or pick a dedicated hub directory.",
+                        )
+                if eff_allowed != ["*"]:
+                    for sid in eff_allowed:
+                        cfg.get_space_binding(sid)
+            _ensure_memory_home_dirs(mem_home_canon, include_hub_dirs=True)
+            if allow_update and (people_read_only is not None or digest_read_only is not None):
+                (
+                    global_ro,
+                    profile_ro,
+                    people_cfg,
+                    digest_cfg,
+                    raw_bindings,
+                    prev_cfg_bytes,
+                ) = _read_raw_config(cfg_path)
+                if people_read_only is not None:
+                    people_cfg = dict(people_cfg or {})
+                    people_cfg["read_only"] = bool(people_read_only)
+                    if not people_read_only and global_ro:
+                        _log("WARN", "Flipping global read_only from true to false in config.toml.")
+                        global_ro = False
+                if digest_read_only is not None:
+                    digest_cfg = dict(digest_cfg or {})
+                    digest_cfg["read_only"] = bool(digest_read_only)
+                    if not digest_read_only and global_ro:
+                        _log("WARN", "Flipping global read_only from true to false in config.toml.")
+                        global_ro = False
+                _backup_config_toml(mem_home_canon, cfg_path)
+                updated_text = _render_config_toml(
+                    global_ro,
+                    profile_ro,
+                    raw_bindings,
+                    people_config=people_cfg,
+                    digest_config=digest_cfg,
+                )
+                _atomic_write_text(cfg_path, updated_text)
+                try:
+                    load_config(mem_home_canon)
+                except MemDockError:
+                    _atomic_write_bytes(cfg_path, prev_cfg_bytes)
+                    raise
 
     eff_git_exclude = True if git_exclude is None else bool(git_exclude)
     adapter_res = apply_standalone_hub_adapter(
@@ -1059,77 +1084,94 @@ def attach_hub_to_workspace(
         }
 
     cfg_path = mem_home_canon / "config.toml"
-    (
-        global_ro,
-        profile_ro,
-        people_cfg,
-        digest_cfg,
-        raw_bindings,
-        prev_cfg_bytes,
-    ) = _read_raw_config(cfg_path)
-
-    updated_idx: int | None = None
-    for idx, b in enumerate(raw_bindings):
-        b_ws = b.get("workspace")
-        if isinstance(b_ws, str) and canonical_key(Path(b_ws)) == ws_key:
-            updated_idx = idx
-            break
-    if updated_idx is None:
-        raise MemDockError(
-            ErrorCode.SPACE_UNBOUND,
-            "Workspace is not bound in config.toml.",
-        )
-
-    raw_bindings[updated_idx]["hub_clients"] = list(merged_hub_clients)
-    raw_bindings[updated_idx]["hub_allowed_spaces"] = list(eff_allowed)
-    if eff_exclude:
-        raw_bindings[updated_idx]["hub_exclude_spaces"] = list(eff_exclude)
-    else:
-        raw_bindings[updated_idx].pop("hub_exclude_spaces", None)
-
-    _backup_config_toml(mem_home_canon, cfg_path)
-    cfg_text = _render_config_toml(
-        global_ro,
-        profile_ro,
-        raw_bindings,
-        people_config=people_cfg,
-        digest_config=digest_cfg,
-    )
-    _atomic_write_text(cfg_path, cfg_text)
-
-    try:
-        load_config(mem_home_canon)
-    except MemDockError:
-        cfg_path.write_bytes(prev_cfg_bytes)
-        raise
-
-    _ensure_memory_home_dirs(mem_home_canon, include_hub_dirs=True)
-
     eff_git_exclude = True if git_exclude is None else bool(git_exclude)
     files_written: list[Path] = []
     notes: list[str] = []
     server_names: dict[str, str] = {}
     any_git_exclude = False
 
-    try:
-        for target_c in merged_hub_clients:
-            res = apply_attached_hub_adapter(
-                client=target_c,
-                workspace=ws_canon,
-                memory_home=mem_home_canon,
-                space_id=binding.space_id,
-                allowed_spaces=eff_allowed,
-                exclude_spaces=eff_exclude,
-                git_exclude=eff_git_exclude,
+    with FileLock(_config_lock_path(mem_home_canon)):
+        (
+            global_ro,
+            profile_ro,
+            people_cfg,
+            digest_cfg,
+            raw_bindings,
+            prev_cfg_bytes,
+        ) = _read_raw_config(cfg_path)
+
+        updated_idx: int | None = None
+        for idx, b in enumerate(raw_bindings):
+            b_ws = b.get("workspace")
+            if isinstance(b_ws, str) and canonical_key(Path(b_ws)) == ws_key:
+                updated_idx = idx
+                break
+        if updated_idx is None:
+            raise MemDockError(
+                ErrorCode.SPACE_UNBOUND,
+                "Workspace is not bound in config.toml.",
             )
-            files_written.extend(res.files_written)
-            notes.extend(res.notes)
-            server_names[target_c] = res.server_name
-            if res.git_exclude_updated:
-                any_git_exclude = True
-    except Exception:
-        cfg_path.write_bytes(prev_cfg_bytes)
-        raise
+
+        existing_raw_hub_clients = raw_bindings[updated_idx].get("hub_clients")
+        reconciled_hub_clients: list[str] = []
+        raw_sources: list[Any] = []
+        if isinstance(existing_raw_hub_clients, list):
+            raw_sources.extend(existing_raw_hub_clients)
+        raw_sources.extend(target_clients)
+        for c_item in raw_sources:
+            c_str = str(c_item)
+            if (
+                c_str in binding_clients
+                and c_str in _ATTACHABLE_CLIENTS
+                and c_str not in reconciled_hub_clients
+            ):
+                reconciled_hub_clients.append(c_str)
+        merged_hub_clients = reconciled_hub_clients
+
+        raw_bindings[updated_idx]["hub_clients"] = list(merged_hub_clients)
+        raw_bindings[updated_idx]["hub_allowed_spaces"] = list(eff_allowed)
+        if eff_exclude:
+            raw_bindings[updated_idx]["hub_exclude_spaces"] = list(eff_exclude)
+        else:
+            raw_bindings[updated_idx].pop("hub_exclude_spaces", None)
+
+        _backup_config_toml(mem_home_canon, cfg_path)
+        cfg_text = _render_config_toml(
+            global_ro,
+            profile_ro,
+            raw_bindings,
+            people_config=people_cfg,
+            digest_config=digest_cfg,
+        )
+        _atomic_write_text(cfg_path, cfg_text)
+
+        try:
+            load_config(mem_home_canon)
+        except MemDockError:
+            _atomic_write_bytes(cfg_path, prev_cfg_bytes)
+            raise
+
+        _ensure_memory_home_dirs(mem_home_canon, include_hub_dirs=True)
+
+        try:
+            for target_c in merged_hub_clients:
+                res = apply_attached_hub_adapter(
+                    client=target_c,
+                    workspace=ws_canon,
+                    memory_home=mem_home_canon,
+                    space_id=binding.space_id,
+                    allowed_spaces=eff_allowed,
+                    exclude_spaces=eff_exclude,
+                    git_exclude=eff_git_exclude,
+                )
+                files_written.extend(res.files_written)
+                notes.extend(res.notes)
+                server_names[target_c] = res.server_name
+                if res.git_exclude_updated:
+                    any_git_exclude = True
+        except Exception:
+            _atomic_write_bytes(cfg_path, prev_cfg_bytes)
+            raise
 
     return {
         "status": "attached",
@@ -1299,7 +1341,12 @@ def bind_curation_workspace(
     mem_home_canon = canonical_path(memory_home)
     ws_canon = canonical_path(workspace)
 
-    cfg = load_config(mem_home_canon)
+    cfg_path = mem_home_canon / "config.toml"
+    if cfg_path.is_file():
+        with FileLock(_config_lock_path(mem_home_canon)):
+            cfg = load_config(mem_home_canon)
+    else:
+        cfg = load_config(mem_home_canon)
     for sid in clean_spaces:
         cfg.get_space_binding(sid)
 
@@ -1425,6 +1472,271 @@ def bind_curation_workspace(
         "profile_read_only_warning": profile_read_only_warning,
         "warnings": warnings,
         "next_steps": next_steps,
+    }
+
+
+def _build_write_policy_repair_command(
+    binding: SpaceBinding,
+    memory_home: Path,
+    client: str,
+) -> str:
+    parts = [
+        "memdock",
+        "init",
+        "--workspace",
+        str(binding.workspace),
+        "--space-id",
+        binding.space_id,
+        "--memory-home",
+        str(memory_home),
+        "--client",
+        client,
+        "--storage",
+        binding.storage_mode,
+        "--preset",
+        binding.preset,
+    ]
+    if binding.storage_mode == "in_repo" and binding.memory_subdir:
+        parts.extend(["--memory-subdir", binding.memory_subdir])
+    if binding.people_access != "none":
+        parts.extend(["--people-access", binding.people_access])
+    parts.extend(
+        [
+            "--read-only",
+            "false",
+            "--write-policy",
+            "ask_delete_only",
+            "--allow-update",
+        ]
+    )
+    return " ".join(
+        f'"{part}"' if any(ch in part for ch in (" ", "\t", "\\", ":")) else part
+        for part in parts
+    )
+
+
+def _inspect_missing_write_policy_bindings(cfg: HubConfig) -> list[dict[str, Any]]:
+    missing: list[dict[str, Any]] = []
+    for binding in cfg.bindings:
+        if binding.read_only:
+            continue
+        binding_clients = binding.clients or (binding.client,)
+        for client_name in binding_clients:
+            info = inspect_binding_write_policy(
+                binding,
+                cfg.memory_home,
+                client=client_name,
+            )
+            if info["checked"] is True and info["has_write_policy"] is False:
+                missing.append(
+                    {
+                        "space_id": binding.space_id,
+                        "workspace": str(binding.workspace),
+                        "client": client_name,
+                        "config_rel_path": info["config_rel_path"],
+                        "repair_command": _build_write_policy_repair_command(
+                            binding, cfg.memory_home, client_name
+                        ),
+                    }
+                )
+    return missing
+
+
+def inspect_missing_write_policy_bindings(memory_home: Path) -> list[dict[str, Any]]:
+    """Report non-read-only bindings whose workspace MCP config omits `--write-policy`."""
+    mem_home_canon = canonical_path(memory_home)
+    cfg = load_config(mem_home_canon)
+    return _inspect_missing_write_policy_bindings(cfg)
+
+
+def _validate_optional_bool(value: Any, field_name: str) -> bool | None:
+    if value is None:
+        return None
+    if not isinstance(value, bool):
+        raise MemDockError(
+            ErrorCode.INVALID_ARGUMENT,
+            f"Setting '{field_name}' must be a boolean.",
+        )
+    return value
+
+
+def update_config_settings(
+    memory_home: Path,
+    *,
+    global_read_only: bool | None = None,
+    people_read_only: bool | None = None,
+    digest_read_only: bool | None = None,
+    profile_read_only: bool | None = None,
+    space_read_only: dict[str, bool] | None = None,
+    workspace_people_access: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Transactionally update config.toml toggles under config.lock without silent global flips."""
+    eff_global_ro = _validate_optional_bool(global_read_only, "global_read_only")
+    eff_people_ro = _validate_optional_bool(people_read_only, "people_read_only")
+    eff_digest_ro = _validate_optional_bool(digest_read_only, "digest_read_only")
+    eff_profile_ro = _validate_optional_bool(profile_read_only, "profile_read_only")
+
+    validated_space_ro: dict[str, bool] = {}
+    if space_read_only is not None:
+        if not isinstance(space_read_only, dict):
+            raise MemDockError(
+                ErrorCode.INVALID_ARGUMENT,
+                "Setting 'space_read_only' must be a mapping of space_id to boolean.",
+            )
+        for sid, ro_val in space_read_only.items():
+            if (
+                not isinstance(sid, str)
+                or not _SPACE_ID_RE.fullmatch(sid)
+                or sid.lower() == "private"
+            ):
+                raise MemDockError(
+                    ErrorCode.INVALID_ARGUMENT,
+                    f"Invalid space_id '{sid}' in space_read_only.",
+                )
+            if not isinstance(ro_val, bool):
+                raise MemDockError(
+                    ErrorCode.INVALID_ARGUMENT,
+                    f"space_read_only value for '{sid}' must be a boolean.",
+                )
+            validated_space_ro[sid] = ro_val
+
+    ws_access_by_key: dict[str, str] = {}
+    if workspace_people_access is not None:
+        if not isinstance(workspace_people_access, dict):
+            raise MemDockError(
+                ErrorCode.INVALID_ARGUMENT,
+                "Setting 'workspace_people_access' must be a mapping of workspace to people_access.",
+            )
+        for raw_ws, access_val in workspace_people_access.items():
+            if not isinstance(raw_ws, str) or not raw_ws.strip():
+                raise MemDockError(
+                    ErrorCode.INVALID_ARGUMENT,
+                    "Workspace key in workspace_people_access must be a non-empty string.",
+                )
+            if not isinstance(access_val, str) or access_val not in VALID_PEOPLE_ACCESS:
+                raise MemDockError(
+                    ErrorCode.INVALID_ARGUMENT,
+                    f"Invalid people_access '{access_val}'. Expected one of: {', '.join(sorted(VALID_PEOPLE_ACCESS))}.",
+                )
+            key = canonical_key(Path(raw_ws))
+            if key in ws_access_by_key and ws_access_by_key[key] != access_val:
+                raise MemDockError(
+                    ErrorCode.INVALID_ARGUMENT,
+                    f"Conflicting people_access entries for workspace '{raw_ws}'.",
+                )
+            ws_access_by_key[key] = access_val
+
+    mem_home_canon = canonical_path(memory_home)
+    cfg_path = mem_home_canon / "config.toml"
+    if not cfg_path.is_file():
+        raise MemDockError(
+            ErrorCode.SPACE_UNBOUND,
+            "Configuration file config.toml not found.",
+        )
+
+    with FileLock(_config_lock_path(mem_home_canon)):
+        if not cfg_path.is_file():
+            raise MemDockError(
+                ErrorCode.SPACE_UNBOUND,
+                "Configuration file config.toml not found.",
+            )
+        (
+            cur_global_ro,
+            cur_profile_ro,
+            people_cfg,
+            digest_cfg,
+            bindings,
+            prev_cfg_bytes,
+        ) = _read_raw_config(cfg_path)
+
+        known_space_ids = {
+            b.get("space_id") for b in bindings if isinstance(b.get("space_id"), str)
+        }
+        for sid in validated_space_ro:
+            if sid not in known_space_ids:
+                raise MemDockError(
+                    ErrorCode.SPACE_UNBOUND,
+                    f"Space '{sid}' is not bound in config.toml.",
+                )
+
+        known_ws_keys = {
+            canonical_key(Path(b["workspace"]))
+            for b in bindings
+            if isinstance(b.get("workspace"), str) and b["workspace"].strip()
+        }
+        for ws_key in ws_access_by_key:
+            if ws_key not in known_ws_keys:
+                raise MemDockError(
+                    ErrorCode.SPACE_UNBOUND,
+                    "Workspace is not bound in config.toml.",
+                )
+
+        next_global_ro = cur_global_ro if eff_global_ro is None else eff_global_ro
+        next_profile_ro = cur_profile_ro if eff_profile_ro is None else eff_profile_ro
+
+        next_people_cfg = dict(people_cfg) if people_cfg is not None else None
+        if eff_people_ro is not None:
+            next_people_cfg = dict(next_people_cfg or {})
+            next_people_cfg["read_only"] = eff_people_ro
+
+        next_digest_cfg = dict(digest_cfg) if digest_cfg is not None else None
+        if eff_digest_ro is not None:
+            next_digest_cfg = dict(next_digest_cfg or {})
+            next_digest_cfg["read_only"] = eff_digest_ro
+
+        for b in bindings:
+            b_sid = b.get("space_id")
+            if isinstance(b_sid, str) and b_sid in validated_space_ro:
+                b["read_only"] = validated_space_ro[b_sid]
+            b_ws = b.get("workspace")
+            if isinstance(b_ws, str) and b_ws.strip():
+                b_ws_key = canonical_key(Path(b_ws))
+                if b_ws_key in ws_access_by_key:
+                    b["people_access"] = ws_access_by_key[b_ws_key]
+
+        backup_path = _backup_config_toml(mem_home_canon, cfg_path)
+        cfg_text = _render_config_toml(
+            next_global_ro,
+            next_profile_ro,
+            bindings,
+            people_config=next_people_cfg,
+            digest_config=next_digest_cfg,
+        )
+        _atomic_write_text(cfg_path, cfg_text)
+
+        try:
+            validated_cfg = load_config(mem_home_canon)
+        except Exception as exc:
+            _atomic_write_bytes(cfg_path, prev_cfg_bytes)
+            if isinstance(exc, MemDockError):
+                raise
+            raise MemDockError(
+                ErrorCode.GUARD_FAILED,
+                f"Updated config.toml failed verification and was rolled back: {type(exc).__name__}.",
+            ) from exc
+
+    missing_wp = _inspect_missing_write_policy_bindings(validated_cfg)
+    return {
+        "config_path": str(cfg_path),
+        "backup_file": f"config/{backup_path.name}",
+        "global_read_only": validated_cfg.read_only,
+        "profile_read_only": validated_cfg.profile.read_only,
+        "people_read_only": validated_cfg.people.read_only,
+        "digest_read_only": validated_cfg.digest.read_only,
+        "spaces": {
+            sid: validated_cfg.get_space_binding(sid).read_only
+            for sid in validated_cfg.list_space_ids()
+        },
+        "workspaces": {
+            str(b.workspace): {
+                "space_id": b.space_id,
+                "read_only": b.read_only,
+                "people_access": b.people_access,
+                "clients": list(b.clients),
+            }
+            for b in validated_cfg.bindings
+        },
+        "missing_write_policy_bindings": missing_wp,
     }
 
 

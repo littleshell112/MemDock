@@ -17,7 +17,7 @@ import secrets
 import sys
 from typing import Any
 
-from memdock.bind import verify_bindings
+from memdock.bind import _backup_config_toml, verify_bindings
 from memdock.cards import MANAGED_DIR_TO_LAYER, load_card
 from memdock.config import (
     _SPACE_ID_RE,
@@ -39,6 +39,7 @@ from memdock.writer import (
 )
 
 _VALID_ENTITY_KINDS: frozenset[str] = frozenset({"space", "people", "digest"})
+_VALID_BACKUP_TARGET_KINDS: frozenset[str] = frozenset({"space", "people", "digest", "config"})
 _PEOPLE_FILENAME_RE = re.compile(r"^p_[a-f0-9]+\.md$")
 _DIGEST_FILENAME_RE = re.compile(r"^d_[a-f0-9]+\.md$")
 
@@ -114,6 +115,64 @@ def _validate_single_md_filename(filename: str, base_dir: Path, label: str) -> P
         raise MemDockError(
             ErrorCode.NOT_FOUND,
             f"{label.capitalize()} file not found: {filename}.",
+        )
+    return resolved
+
+
+def _validate_config_backup_filename(filename: str, backups_dir: Path) -> Path:
+    prefix = "config/"
+    if (
+        not isinstance(filename, str)
+        or not filename.startswith(prefix)
+        or "\\" in filename
+        or ":" in filename
+        or "\x00" in filename
+    ):
+        raise MemDockError(
+            ErrorCode.INVALID_ARGUMENT,
+            f"Invalid config backup filename: {filename!r}. Expected 'config/<name>.toml'.",
+        )
+    inner = filename[len(prefix) :]
+    if (
+        not inner
+        or "/" in inner
+        or inner in {".", ".."}
+        or inner.startswith(".")
+        or Path(inner).name != inner
+        or not inner.lower().endswith(".toml")
+    ):
+        raise MemDockError(
+            ErrorCode.INVALID_ARGUMENT,
+            f"Invalid config backup filename: {filename!r}. Expected 'config/<single>.toml'.",
+        )
+    if backups_dir.is_symlink():
+        raise MemDockError(
+            ErrorCode.INVALID_ARGUMENT,
+            "Refusing symlink backups directory.",
+        )
+    config_backup_dir = backups_dir / "config"
+    if config_backup_dir.is_symlink():
+        raise MemDockError(
+            ErrorCode.INVALID_ARGUMENT,
+            "Refusing symlink config backup directory.",
+        )
+    if not config_backup_dir.is_dir():
+        raise MemDockError(
+            ErrorCode.NOT_FOUND,
+            f"Config backup file not found: {filename}.",
+        )
+    resolved_config_dir = assert_within_root(config_backup_dir, backups_dir, allow_private=True)
+    candidate = resolved_config_dir / inner
+    if candidate.is_symlink():
+        raise MemDockError(
+            ErrorCode.INVALID_ARGUMENT,
+            f"Refusing symlink config backup file: {filename!r}.",
+        )
+    resolved = assert_within_root(candidate, resolved_config_dir, allow_private=True)
+    if not resolved.is_file():
+        raise MemDockError(
+            ErrorCode.NOT_FOUND,
+            f"Config backup file not found: {filename}.",
         )
     return resolved
 
@@ -660,15 +719,74 @@ def restore_backup(
     target_kind: str = "space",
     force: bool = False,
 ) -> dict[str, Any]:
-    """Restore a `.md` backup from `private/backups/` into a validated space, people, or digest path."""
-    if not isinstance(target_kind, str) or target_kind not in _VALID_ENTITY_KINDS:
+    """Restore a `.md` backup (space/people/digest) or a `config/*.toml` snapshot to `config.toml`."""
+    if not isinstance(target_kind, str) or target_kind not in _VALID_BACKUP_TARGET_KINDS:
         raise MemDockError(
             ErrorCode.INVALID_ARGUMENT,
-            f"target_kind must be one of: {', '.join(sorted(_VALID_ENTITY_KINDS))}.",
+            f"target_kind must be one of: {', '.join(sorted(_VALID_BACKUP_TARGET_KINDS))}.",
         )
 
     mem_home = canonical_path(memory_home)
     backups_dir = mem_home / "private" / "backups"
+
+    if target_kind == "config":
+        backup_path = _validate_config_backup_filename(backup_filename, backups_dir)
+        cfg_path = mem_home / "config.toml"
+        if cfg_path.is_symlink():
+            raise MemDockError(
+                ErrorCode.INVALID_ARGUMENT,
+                "Refusing symlink config.toml target.",
+            )
+        lock_path = mem_home / "private" / "locks" / "config.lock"
+        with FileLock(lock_path):
+            existed = cfg_path.exists()
+            if existed and not force:
+                raise MemDockError(
+                    ErrorCode.GUARD_FAILED,
+                    "Restore target already exists; pass --force to overwrite.",
+                )
+
+            backup_bytes = backup_path.read_bytes()
+            orig_bytes: bytes | None = None
+            pre_restore_backup: str | None = None
+            if existed:
+                orig_bytes = cfg_path.read_bytes()
+                pre_bkp_path = _backup_config_toml(mem_home, cfg_path)
+                pre_restore_backup = f"config/{pre_bkp_path.name}"
+
+            try:
+                _atomic_write_bytes(cfg_path, backup_bytes)
+                restored_cfg = load_config(mem_home)
+            except Exception as exc:
+                with suppress(OSError):
+                    if existed and orig_bytes is not None:
+                        _atomic_write_bytes(cfg_path, orig_bytes)
+                    else:
+                        cfg_path.unlink(missing_ok=True)
+                if isinstance(exc, MemDockError):
+                    raise
+                raise MemDockError(
+                    ErrorCode.GUARD_FAILED,
+                    f"Restored config backup failed verification and was rolled back: {type(exc).__name__}.",
+                ) from exc
+
+        return {
+            "status": "restored",
+            "entity_kind": "config",
+            "space_id": None,
+            "card_id": None,
+            "rel_path": "config.toml",
+            "layer": "config",
+            "version": None,
+            "overwrote": existed,
+            "backup_file": f"config/{backup_path.name}",
+            "pre_restore_backup": pre_restore_backup,
+            "global_read_only": restored_cfg.read_only,
+            "profile_read_only": restored_cfg.profile.read_only,
+            "people_read_only": restored_cfg.people.read_only,
+            "digest_read_only": restored_cfg.digest.read_only,
+        }
+
     backup_path = _validate_single_md_filename(backup_filename, backups_dir, "backup")
 
     if target_kind in {"people", "digest"}:

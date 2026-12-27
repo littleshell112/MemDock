@@ -9,6 +9,8 @@ import sys
 
 import pytest
 
+from memdock import admin as admin_mod
+from memdock import bind as bind_mod
 from memdock.adapters import (
     _resolve_workbuddy_mcp_path,
     apply_attached_hub_adapter,
@@ -19,7 +21,16 @@ from memdock.adapters import (
     inspect_binding_write_policy,
     verify_client_alignment,
 )
-from memdock.bind import build_hub_global_snippet
+from memdock.admin import restore_backup, restore_trash
+from memdock.bind import (
+    attach_hub_to_workspace,
+    bind_curation_workspace,
+    bind_hub_workspace,
+    bind_workspace,
+    build_hub_global_snippet,
+    inspect_missing_write_policy_bindings,
+    update_config_settings,
+)
 from memdock.cli import _detect_workspace_clients, _planned_client_files, main as cli_main
 from memdock.config import (
     DigestConfig,
@@ -1109,3 +1120,386 @@ def test_bypass_ai_read_only_still_enforces_invariants(tmp_path: Path) -> None:
             bypass_ai_read_only=True,
         )
     assert exc_guard.value.code == ErrorCode.GUARD_FAILED.value
+
+
+def _write_shared_space_config(
+    mem_home: Path, ws_a: Path, ws_b: Path
+) -> Path:
+    mem_home.mkdir(parents=True, exist_ok=True)
+    cfg_path = mem_home / "config.toml"
+    cfg_path.write_text(
+        (
+            "read_only = true\n\n"
+            "[profile]\n"
+            "read_only = true\n\n"
+            "[people]\n"
+            "read_only = true\n"
+            'allowed_extra_fields = ["tier"]\n\n'
+            "[digest]\n"
+            "read_only = true\n\n"
+            "[[bindings]]\n"
+            f"workspace = {_toml_str(str(canonical_path(ws_a)))}\n"
+            'space_id = "shared"\n'
+            "read_only = true\n"
+            'client = "claude-code"\n\n'
+            "[[bindings]]\n"
+            f"workspace = {_toml_str(str(canonical_path(ws_b)))}\n"
+            'space_id = "shared"\n'
+            "read_only = true\n"
+            'client = "codex"\n'
+        ),
+        encoding="utf-8",
+        newline="\n",
+    )
+    return cfg_path
+
+
+def test_config_settings_shared_external_space_sync_and_no_global_flip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mem_home = tmp_path / "memory_home"
+    ws_a = tmp_path / "ws_shared_a"
+    ws_b = tmp_path / "ws_shared_b"
+    ws_a.mkdir()
+    ws_b.mkdir()
+    cfg_path = _write_shared_space_config(mem_home, ws_a, ws_b)
+    initial_bytes = cfg_path.read_bytes()
+
+    # Invalid inputs must fail without mutating config.toml or creating backups.
+    invalid_cases: list[tuple[dict[str, object], ErrorCode]] = [
+        ({"space_read_only": {"../evil": False}}, ErrorCode.INVALID_ARGUMENT),
+        ({"space_read_only": {"bad space": False}}, ErrorCode.INVALID_ARGUMENT),
+        ({"space_read_only": {"nonexistent": False}}, ErrorCode.SPACE_UNBOUND),
+        ({"space_read_only": {"shared": "no"}}, ErrorCode.INVALID_ARGUMENT),
+        ({"workspace_people_access": {str(ws_a): "admin"}}, ErrorCode.INVALID_ARGUMENT),
+        (
+            {"workspace_people_access": {str(tmp_path / "unbound"): "read_only"}},
+            ErrorCode.SPACE_UNBOUND,
+        ),
+        ({"global_read_only": "false"}, ErrorCode.INVALID_ARGUMENT),
+        ({"people_read_only": 0}, ErrorCode.INVALID_ARGUMENT),
+    ]
+    for kwargs, expected_code in invalid_cases:
+        with pytest.raises(MemDockError) as exc_inv:
+            update_config_settings(mem_home, **kwargs)  # type: ignore[arg-type]
+        assert exc_inv.value.code == expected_code.value
+        assert cfg_path.read_bytes() == initial_bytes
+
+    backup_dir = mem_home / "private" / "backups" / "config"
+    assert not backup_dir.exists() or list(backup_dir.glob("*.toml")) == []
+
+    # Shared space update syncs both bindings and leaves global_read_only=True untouched.
+    res = update_config_settings(
+        mem_home,
+        space_read_only={"shared": False},
+        workspace_people_access={str(ws_a): "read_write"},
+    )
+    assert res["global_read_only"] is True
+    assert res["profile_read_only"] is True
+    assert res["people_read_only"] is True
+    assert res["digest_read_only"] is True
+    assert res["spaces"] == {"shared": False}
+    assert res["workspaces"][str(canonical_path(ws_a))]["people_access"] == "read_write"
+    assert res["workspaces"][str(canonical_path(ws_b))]["people_access"] == "none"
+    assert res["backup_file"].startswith("config/")
+    assert res["backup_file"].endswith("_config.toml")
+    assert (mem_home / "private" / "backups" / res["backup_file"]).read_bytes() == initial_bytes
+
+    cfg = load_config(mem_home)
+    assert cfg.read_only is True
+    assert cfg.is_space_writable("shared") is False
+    assert cfg.get_space_binding("shared").read_only is False
+    assert all(b.read_only is False for b in cfg.bindings)
+    assert cfg.resolve_workspace(ws_a).people_access == "read_write"
+    assert cfg.resolve_workspace(ws_b).people_access == "none"
+    assert cfg.people.allowed_extra_fields == ("tier",)
+
+    # Individual store toggles keep global_read_only=True and preserve allowed_extra_fields.
+    res2 = update_config_settings(
+        mem_home,
+        people_read_only=False,
+        digest_read_only=False,
+        profile_read_only=False,
+    )
+    assert res2["global_read_only"] is True
+    assert res2["people_read_only"] is False
+    assert res2["digest_read_only"] is False
+    assert res2["profile_read_only"] is False
+    assert load_config(mem_home).people.allowed_extra_fields == ("tier",)
+
+    # Rollback on load_config verification failure leaves config.toml unchanged.
+    before_fail = cfg_path.read_bytes()
+    orig_load = bind_mod.load_config
+
+    def _boom(_mh: Path):
+        raise MemDockError(ErrorCode.SPACE_UNBOUND, "simulated validation failure")
+
+    monkeypatch.setattr(bind_mod, "load_config", _boom)
+    with pytest.raises(MemDockError) as exc_fail:
+        update_config_settings(mem_home, global_read_only=False)
+    assert exc_fail.value.code == ErrorCode.SPACE_UNBOUND.value
+    monkeypatch.setattr(bind_mod, "load_config", orig_load)
+    assert cfg_path.read_bytes() == before_fail
+
+
+def test_config_settings_missing_write_policy_detection(tmp_path: Path) -> None:
+    mem_home = tmp_path / "memory_home"
+    ws_a = tmp_path / "ws_cc"
+    ws_b = tmp_path / "ws_codex"
+    ws_a.mkdir()
+    ws_b.mkdir()
+    _write_shared_space_config(mem_home, ws_a, ws_b)
+
+    for ws, client in ((ws_a, "claude-code"), (ws_b, "codex")):
+        apply_client_adapter(
+            client=client,
+            workspace=ws,
+            memory_home=mem_home,
+            space_id="shared",
+            server_name=default_server_name("shared", client),
+            write_policy="ask_delete_only",
+            read_only=True,
+            storage_mode="external",
+            memory_subdir=None,
+            preset=get_preset("general"),
+            git_exclude=False,
+        )
+
+    assert inspect_missing_write_policy_bindings(mem_home) == []
+
+    upd = update_config_settings(mem_home, space_read_only={"shared": False})
+    missing = upd["missing_write_policy_bindings"]
+    assert missing == inspect_missing_write_policy_bindings(mem_home)
+    assert len(missing) == 2
+    by_client = {item["client"]: item for item in missing}
+    assert set(by_client.keys()) == {"claude-code", "codex"}
+    assert by_client["claude-code"]["config_rel_path"] == ".mcp.json"
+    assert by_client["codex"]["config_rel_path"] == ".codex/config.toml"
+    for item in missing:
+        assert item["space_id"] == "shared"
+        assert "--write-policy" in item["repair_command"]
+        assert "--allow-update" in item["repair_command"]
+        assert "memdock init" in item["repair_command"]
+
+    for ws, client in ((ws_a, "claude-code"), (ws_b, "codex")):
+        apply_client_adapter(
+            client=client,
+            workspace=ws,
+            memory_home=mem_home,
+            space_id="shared",
+            server_name=default_server_name("shared", client),
+            write_policy="ask_delete_only",
+            read_only=False,
+            storage_mode="external",
+            memory_subdir=None,
+            preset=get_preset("general"),
+            git_exclude=False,
+        )
+
+    assert inspect_missing_write_policy_bindings(mem_home) == []
+
+
+def test_restore_config_backup_and_safety(tmp_path: Path) -> None:
+    mem_home = tmp_path / "memory_home"
+    ws_a = tmp_path / "ws_cfg_a"
+    ws_b = tmp_path / "ws_cfg_b"
+    ws_a.mkdir()
+    ws_b.mkdir()
+    cfg_path = _write_shared_space_config(mem_home, ws_a, ws_b)
+    v1_bytes = cfg_path.read_bytes()
+
+    res1 = update_config_settings(mem_home, global_read_only=False)
+    snap_v1 = res1["backup_file"]
+    v2_bytes = cfg_path.read_bytes()
+    assert v2_bytes != v1_bytes
+
+    # Refuse overwrite without force=True.
+    with pytest.raises(MemDockError) as exc_nf:
+        restore_backup(mem_home, snap_v1, target_kind="config", force=False)
+    assert exc_nf.value.code == ErrorCode.GUARD_FAILED.value
+    assert cfg_path.read_bytes() == v2_bytes
+
+    # Restore v1 under config.lock with pre-restore backup saved in private/backups/config/.
+    restored = restore_backup(mem_home, snap_v1, target_kind="config", force=True)
+    assert restored["status"] == "restored"
+    assert restored["entity_kind"] == "config"
+    assert restored["rel_path"] == "config.toml"
+    assert restored["overwrote"] is True
+    assert restored["backup_file"] == snap_v1
+    assert restored["pre_restore_backup"].startswith("config/")
+    assert (mem_home / "private" / "backups" / restored["pre_restore_backup"]).read_bytes() == v2_bytes
+    assert cfg_path.read_bytes() == v1_bytes
+    assert load_config(mem_home).read_only is True
+
+    # Corrupted TOML snapshot fails verification and rolls back config.toml.
+    cfg_bkp_dir = mem_home / "private" / "backups" / "config"
+    (cfg_bkp_dir / "corrupt.toml").write_text("read_only = [broken", encoding="utf-8")
+    with pytest.raises(MemDockError):
+        restore_backup(mem_home, "config/corrupt.toml", target_kind="config", force=True)
+    assert cfg_path.read_bytes() == v1_bytes
+
+    # Path traversal, backslashes, non-.toml, nested subdir, missing prefix rejected.
+    for bad_name in (
+        "../config.toml",
+        "config/../evil.toml",
+        "config\\evil.toml",
+        "config/sub/evil.toml",
+        "config/note.md",
+        "config/.hidden.toml",
+        "plain_config.toml",
+    ):
+        with pytest.raises(MemDockError) as exc_bad:
+            restore_backup(mem_home, bad_name, target_kind="config", force=True)
+        assert exc_bad.value.code == ErrorCode.INVALID_ARGUMENT.value
+
+    with pytest.raises(MemDockError) as exc_missing:
+        restore_backup(mem_home, "config/does_not_exist.toml", target_kind="config", force=True)
+    assert exc_missing.value.code == ErrorCode.NOT_FOUND.value
+
+    # Symlink backup file rejected when supported by the OS.
+    symlink_bkp = cfg_bkp_dir / "link.toml"
+    try:
+        symlink_bkp.symlink_to(cfg_path)
+    except OSError:
+        pass
+    else:
+        with pytest.raises(MemDockError) as exc_sym:
+            restore_backup(mem_home, "config/link.toml", target_kind="config", force=True)
+        assert exc_sym.value.code == ErrorCode.INVALID_ARGUMENT.value
+
+    # restore_trash must NOT accept entity_kind="config".
+    trash_dir = mem_home / "private" / "trash"
+    trash_dir.mkdir(parents=True, exist_ok=True)
+    t_md = trash_dir / "bad_cfg.md"
+    t_md.write_text("dummy", encoding="utf-8")
+    t_md.with_suffix(".meta.json").write_text(
+        json.dumps({"entity_kind": "config", "rel_path": "config.toml"}),
+        encoding="utf-8",
+    )
+    with pytest.raises(MemDockError) as exc_trash:
+        restore_trash(mem_home, "bad_cfg.md")
+    assert exc_trash.value.code == ErrorCode.INVALID_ARGUMENT.value
+
+
+def test_config_settings_workbuddy_bind_attach_and_lock_discipline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock_events: list[tuple[str, int]] = []
+    depth = 0
+    real_bind_lock = bind_mod.FileLock
+    real_admin_lock = admin_mod.FileLock
+
+    class _TrackingLock:
+        def __init__(self, inner_cls, lock_path: Path, *args, **kwargs):
+            self._inner = inner_cls(lock_path, *args, **kwargs)
+            self._lock_path = lock_path
+
+        def __enter__(self):
+            nonlocal depth
+            depth += 1
+            lock_events.append((self._lock_path.name, depth))
+            assert depth == 1, f"Nested non-reentrant FileLock detected: {self._lock_path}"
+            return self._inner.__enter__()
+
+        def __exit__(self, exc_type, exc, tb):
+            nonlocal depth
+            try:
+                return self._inner.__exit__(exc_type, exc, tb)
+            finally:
+                depth -= 1
+
+    monkeypatch.setattr(
+        bind_mod,
+        "FileLock",
+        lambda path, *args, **kwargs: _TrackingLock(real_bind_lock, path, *args, **kwargs),
+    )
+    monkeypatch.setattr(
+        admin_mod,
+        "FileLock",
+        lambda path, *args, **kwargs: _TrackingLock(real_admin_lock, path, *args, **kwargs),
+    )
+
+    mem_home = tmp_path / "memory_home"
+    ws_wb = tmp_path / "wb_in_repo"
+    (ws_wb / ".git" / "info").mkdir(parents=True)
+    ws_hub = tmp_path / "wb_hub_ws"
+    ws_hub.mkdir()
+    ws_hub_nested = tmp_path / "wb_hub_nested"
+    (ws_hub_nested / ".codebuddy").mkdir(parents=True)
+    (ws_hub_nested / ".codebuddy" / "mcp.json").write_text('{"mcpServers": {}}', encoding="utf-8")
+    ws_cur = tmp_path / "wb_curate"
+    ws_cur.mkdir()
+
+    # WorkBuddy in_repo bind defaults to updating .git/info/exclude without excluding .codebuddy/.
+    b_res = bind_workspace(
+        mem_home,
+        ws_wb,
+        "office-wb",
+        storage_mode="in_repo",
+        client="workbuddy",
+        read_only=False,
+        write_policy="ask_delete_only",
+    )
+    assert b_res["client"] == "workbuddy"
+    assert b_res["git_exclude_updated"] is True
+    excl = [
+        ln.strip()
+        for ln in (ws_wb / ".git" / "info" / "exclude").read_text(encoding="utf-8").splitlines()
+    ]
+    assert ".mcp.json" in excl
+    assert ".codebuddy/rules/memdock.md" in excl
+    assert ".codebuddy/" not in excl
+    assert ("config.lock", 1) in lock_events
+
+    # Attach read-only Hub to WorkBuddy workspace.
+    lock_events.clear()
+    dry_attach = attach_hub_to_workspace(
+        mem_home, ws_wb, client="workbuddy", allowed_spaces=["office-wb"], dry_run=True
+    )
+    assert dry_attach["status"] == "dry_run"
+    assert lock_events == []
+
+    a_res = attach_hub_to_workspace(
+        mem_home, ws_wb, client="workbuddy", allowed_spaces=["office-wb"]
+    )
+    assert a_res["status"] == "attached"
+    assert a_res["hub_clients"] == ["workbuddy"]
+    assert a_res["server_names"] == {"workbuddy": "memdock-hub"}
+    assert ("config.lock", 1) in lock_events
+
+    # Standalone hub dry_run skips config.lock and reports planned WorkBuddy files.
+    lock_events.clear()
+    h_dry = bind_hub_workspace(mem_home, ws_hub, client="workbuddy", dry_run=True)
+    assert h_dry["planned_files"] == [".mcp.json", ".codebuddy/rules/memdock-hub.md"]
+    assert lock_events == []
+
+    h_dry_nested = bind_hub_workspace(mem_home, ws_hub_nested, client="workbuddy", dry_run=True)
+    assert h_dry_nested["planned_files"] == [
+        ".codebuddy/mcp.json",
+        ".codebuddy/rules/memdock-hub.md",
+    ]
+    assert lock_events == []
+
+    # Standalone hub non-dry-run with update acquires config.lock once.
+    h_res = bind_hub_workspace(
+        mem_home,
+        ws_hub,
+        client="workbuddy",
+        allow_update=True,
+        people_read_only=False,
+    )
+    assert h_res["status"] == "configured"
+    assert ("config.lock", 1) in lock_events
+
+    # bind_curation_workspace acquires config.lock once without modifying config.toml.
+    lock_events.clear()
+    cfg_before_cur = (mem_home / "config.toml").read_bytes()
+    bind_curation_workspace(mem_home, ws_cur, ["office-wb"])
+    assert (mem_home / "config.toml").read_bytes() == cfg_before_cur
+    assert ("config.lock", 1) in lock_events
+
+    # restore_backup(target_kind="config") acquires config.lock once.
+    upd = update_config_settings(mem_home, digest_read_only=False)
+    lock_events.clear()
+    restore_backup(mem_home, upd["backup_file"], target_kind="config", force=True)
+    assert ("config.lock", 1) in lock_events

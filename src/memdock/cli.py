@@ -325,6 +325,8 @@ def _build_top_parser() -> argparse.ArgumentParser:
         help="Import legacy, Markdown, Obsidian, Notion, JSON, memory-file, or people notes.",
     )
     sub.add_parser("serve", help="Run the MemDock MCP stdio server.")
+    sub.add_parser("ui", help="Launch the on-demand local Web Workbench.")
+    sub.add_parser("workbench", help="Alias for `memdock ui`.")
     sub.add_parser("bench", help="Run synthetic scan and search benchmarks.")
     return parser
 
@@ -1323,6 +1325,10 @@ def main(argv: list[str] | None = None) -> int:
         return overview_mod.main_dream_audit(rest)
     if subcmd == "serve":
         return server_mod.main(rest)
+    if subcmd in {"ui", "workbench"}:
+        from memdock.workbench import launcher as workbench_launcher_mod
+
+        return workbench_launcher_mod.main(rest)
     if subcmd == "bench":
         return benchmark_mod.main(rest)
 

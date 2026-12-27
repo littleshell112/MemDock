@@ -722,6 +722,7 @@ class WorkbenchServer:
         startup_grace_seconds: float = 120.0,
         tab_close_grace_seconds: float = 8.0,
         idle_timeout_seconds: float = 60.0,
+        shortcut_target_dir: Path | None = None,
         on_shutdown: Callable[[], None] | None = None,
     ) -> None:
         if token is None:
@@ -750,6 +751,7 @@ class WorkbenchServer:
         self.startup_grace_seconds: float = startup_grace_seconds
         self.tab_close_grace_seconds: float = tab_close_grace_seconds
         self.idle_timeout_seconds: float = idle_timeout_seconds
+        self._shortcut_target_dir: Path | None = shortcut_target_dir
         self._on_shutdown: Callable[[], None] | None = on_shutdown
 
         self._lock = threading.Lock()
@@ -1606,7 +1608,12 @@ class WorkbenchServer:
         )
         return 200, result
 
-    def _handle_setup_shortcut(self, _req: ApiRequest) -> tuple[int, dict[str, Any]]:
+    def _handle_setup_shortcut(self, req: ApiRequest) -> tuple[int, dict[str, Any]]:
+        if req.body or req.query:
+            raise MemDockError(
+                ErrorCode.INVALID_ARGUMENT,
+                "POST /api/setup/shortcut does not accept path or body parameters.",
+            )
         try:
             from memdock.workbench.launcher import create_desktop_shortcut
         except ImportError:
@@ -1614,7 +1621,10 @@ class WorkbenchServer:
                 "NOT_IMPLEMENTED",
                 "Desktop shortcut launcher is not available.",
             )
-        result = create_desktop_shortcut(self.memory_home)
+        result = create_desktop_shortcut(
+            self.memory_home,
+            target_dir=self._shortcut_target_dir,
+        )
         if isinstance(result, dict):
             return 200, result
         return 200, {"ok": True, "path": str(result)}
@@ -1737,6 +1747,10 @@ class WorkbenchServer:
         )
         self._watchdog_thread = thread
         thread.start()
+
+    def wait(self, timeout: float | None = None) -> bool:
+        """Block until shutdown teardown finishes or timeout expires."""
+        return self._teardown_done.wait(timeout=timeout)
 
     def start_in_background(self) -> None:
         """Start serving HTTP requests and the optional lifecycle watchdog in daemon threads."""

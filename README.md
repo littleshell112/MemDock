@@ -84,7 +84,7 @@ memdock doctor --json
 `memdock ui` (aliases: `memdock workbench`, `memdock-ui`) opens a lightweight, zero-dependency local web UI for reviewing, searching, and editing your memory directly — with **zero background daemon** when closed:
 
 <p align="center">
-  <img alt="MemDock Local Web Workbench (English): Overview & Audit dashboard showing Spaces, Active To-Dos, Conclusions, Archives, People, Digests, Trash, Backups, Health & Locks diagnostics, Audit Radar, Spaces Overview, and one-click Stop Workbench button" src="https://raw.githubusercontent.com/littleshell112/MemDock/main/docs/assets/workbench-en.png" width="900">
+  <img alt="MemDock Local Web Workbench (English): Overview & Audit dashboard showing the 4-column metric strip (Spaces, Active To-Dos, Conclusions & Archive, People & Digests), Audit Radar, Memory Spaces list, Health & Locks diagnostics, Quick Jump palette trigger, and Stop Workbench button" src="https://raw.githubusercontent.com/littleshell112/MemDock/main/docs/assets/workbench-en.png" width="900">
 </p>
 
 - **One-click launch & auto-shutdown**: Single-instance reuse via `<MEMORY_HOME>/private/locks/workbench.json`, optional cross-platform desktop shortcut (`--install-shortcut`: Windows `.vbs`, macOS `.command`, Linux `.desktop`), F5-safe 8s tab-close grace period, and automatic exit when all tabs close or after idle timeout (no lingering tray process).

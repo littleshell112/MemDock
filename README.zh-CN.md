@@ -83,7 +83,7 @@ memdock doctor --json
 `memdock ui`（别名：`memdock workbench`、`memdock-ui`）提供零依赖的本地可视化记忆工作台，**平时零常驻后台进程**：
 
 <p align="center">
-  <img alt="MemDock 本地轻量 Web 工作台（简体中文）：记忆与资料视图展示空间筛选、办公语义分类（进行中待办/重要结论/参考归档）、搜索与脱敏摘要、默认折叠的私密内容块、关联人脉芯片与右上角一键关闭工作台按钮" src="https://raw.githubusercontent.com/littleshell112/MemDock/main/docs/assets/workbench-zh.png" width="900">
+  <img alt="MemDock 本地轻量 Web 工作台（简体中文）：暖纸墨韵界面下的记忆与资料视图，展示空间筛选、办公语义分类（待办/结论/归档）、搜索与脱敏摘要、解析为真实姓名的关联人脉芯片、任务复选框、默认折叠的私密内容块、Ctrl+K 快速跳转与右上角一键关闭工作台按钮" src="https://raw.githubusercontent.com/littleshell112/MemDock/main/docs/assets/workbench-zh.png" width="900">
 </p>
 
 - **一键打开、关页自停**：通过 `<MEMORY_HOME>/private/locks/workbench.json` 实现单实例复用，可选 `--install-shortcut` 生成跨平台桌面快捷方式（Windows `.vbs`、macOS `.command`、Linux `.desktop`）；内置 F5 刷新 8 秒宽限保护，全部标签页关闭或空闲超时后自动退出。

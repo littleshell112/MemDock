@@ -6,10 +6,39 @@ const LANG_STORAGE_KEY = "memdock_lang";
 const THEME_STORAGE_KEY = "memdock_theme";
 const HEARTBEAT_INTERVAL_MS = 15000;
 
+const ICON_SEARCH =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M21 21l-4.35-4.35"></path></svg>';
+const ICON_SHIELD =
+  '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path></svg>';
+const ICON_LOCK =
+  '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg>';
+const ICON_CHECK_SM =
+  '<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"></polyline></svg>';
+const ICON_ARROW_RIGHT =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path><path d="M13 6l6 6-6 6"></path></svg>';
+const ICON_PLUS =
+  '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg>';
+
 const I18N = {
   zh: {
     brandSub: "个人记忆工作台",
     localStatus: "仅本机离线运行",
+    quickSearch: "快速跳转...",
+    cmdPlaceholder: "搜索记忆、联系人、摘要或执行快捷操作...",
+    cmdFooterNav: "↑↓ 选择 · Enter 打开 · Esc 关闭",
+    cmdEmpty: "未找到匹配结果",
+    cmdGroupActions: "快捷操作",
+    cmdGroupSpaces: "记忆空间",
+    cmdGroupCards: "记忆卡片",
+    cmdGroupPeople: "人脉通讯录",
+    cmdGroupDigests: "全局摘要",
+    cmdActNewCard: "新建记忆卡片",
+    cmdActNewPerson: "新建联系人",
+    cmdActNewDigest: "新建全局摘要",
+    cmdActTheme: "切换亮色 / 暗色主题",
+    cmdActLang: "切换界面语言 (中文 / EN)",
+    cmdActCatalog: "导出 catalog.md 目录视图",
+    cmdActUnlock: "清理过期锁文件",
     navDashboard: "总览与体检",
     navMemories: "记忆与资料",
     navPeople: "人脉通讯录",
@@ -40,22 +69,31 @@ const I18N = {
     healthy: "状态正常",
     unhealthy: "需要处理",
     frozenBanner: "当前记忆库已处于冻结保护状态",
-    unlockBtn: "一键解锁过期锁",
-    unfreezeBtn: "一键解除冻结",
+    unlockBtn: "清理过期锁",
+    unfreezeBtn: "解除冻结",
     exportCatalogBtn: "导出 catalog.md",
     catalogExported: "已更新目录视图 user/catalog.md",
     unlockedToast: "已清理过期锁",
     unfrozenToast: "已解除冻结状态",
     kpiSpaces: "记忆空间",
     kpiActiveTodos: "进行中待办",
+    kpiConclArchive: "结论与归档",
+    kpiPeopleDigests: "人脉与摘要",
     kpiConclusions: "重要结论",
     kpiArchive: "参考归档",
     kpiPeople: "人脉联系人",
     kpiDigests: "全局摘要",
     kpiTrash: "回收站",
     kpiBackups: "备份快照",
-    spacesOverview: "各空间概览",
-    healthStatus: "运行与锁状态",
+    kpiCardsUnit: "条记忆卡片",
+    kpiAuditNeedAttention: "项待体检处理",
+    kpiAuditClear: "体检全部正常",
+    spacesOverview: "记忆空间",
+    healthStatus: "运行与安全状态",
+    healthConfigLabel: "配置文件",
+    healthAlignLabel: "客户端绑定",
+    healthAiLabel: "全局 AI 写入",
+    healthLocksLabel: "锁文件状态",
     auditRadar: "过期与一致性体检",
     auditAllGood: "未发现过期复核、长期未更新待办、未核实联系人或断链。",
     auditOverdue: "逾期复核",
@@ -66,21 +104,24 @@ const I18N = {
     staleDaysUnit: "天未更新",
     lockDead: "过期死锁",
     lockLive: "运行中锁",
-    noLocks: "当前无活跃锁文件",
-    configValid: "配置校验通过",
+    noLocks: "当前无活跃锁",
+    configValid: "校验通过",
     configInvalid: "配置异常",
     configInvalidRestoreHint: "请先在下方「备份快照与配置恢复」中恢复正常的 config/*.toml 快照，或手动修复 config.toml 后点击刷新。",
-    alignmentOk: "客户端绑定已对齐",
-    alignmentDrift: "发现绑定偏差",
-    aiGlobalRO: "全局 AI 写入已关闭",
-    aiGlobalRW: "全局 AI 写入已开启",
+    alignmentOk: "已对齐",
+    alignmentDrift: "存在偏差",
+    aiGlobalRO: "已关闭（只读）",
+    aiGlobalRW: "已开启（可写）",
     noSpacesHint: "还没有可用的记忆空间，请先初始化默认办公空间。",
     layerAll: "全部",
-    layerL0: "进行中待办",
-    layerL1: "重要结论",
-    layerL2: "参考归档",
+    layerL0: "待办",
+    layerL1: "结论",
+    layerL2: "归档",
+    layerL0Full: "进行中待办",
+    layerL1Full: "重要结论",
+    layerL2Full: "参考归档",
     searchPlaceholder: "搜索标题、标签或正文...",
-    includeInactive: "包含已归档 / 历史",
+    includeInactive: "含归档/历史",
     newCard: "新建记忆",
     edit: "编辑",
     delete: "删除",
@@ -94,13 +135,15 @@ const I18N = {
     restored: "已恢复",
     copy: "复制",
     copied: "已复制到剪贴板",
+    copiedShort: "已复制",
     copyFailed: "复制失败，请手动选择复制",
     selectCardHint: "从左侧选择一条记录查看详情，或点击新建。",
-    privateSearchHint: "提示：列表中已自动隐藏私密段（<private>）与敏感值，详情页内默认折叠展示，防止办公投屏误泄露。",
+    privacyBadgeLabel: "私密段已脱敏",
+    privateSearchHint: "列表中已自动隐藏私密段（<private>）与敏感值，详情页内默认折叠展示，防止办公投屏误泄露。",
     privateBlockLabel: "私密内容已折叠（点击展开 / 再次点击隐藏）",
     privateBlockBadge: "含私密段",
     visPrivate: "仅自己参考",
-    visShareable: "可用于团队共享",
+    visShareable: "可团队共享",
     visLabel: "可见性",
     asOfLabel: "事实核实日期（可选，默认留空）",
     verifyToday: "今天核实",
@@ -143,7 +186,7 @@ const I18N = {
     conflictLoadLatest: "采用最新服务器内容",
     conflictForceSave: "基于最新版本保存我的草稿",
     peopleSearchPlaceholder: "搜索姓名、别名、机构或角色...",
-    peopleAll: "全部状态",
+    peopleAll: "全部",
     peopleVerified: "已核实",
     peopleUnverified: "待核实",
     peopleInactive: "已停用",
@@ -194,6 +237,7 @@ const I18N = {
     accessRW: "可读写",
     settingsSaveBtn: "保存权限设置",
     settingsSaved: "权限设置已保存（已自动备份 config.toml）",
+    unsavedChanges: "有未保存更改",
     missingWpTitle: "检测到以下工作区 MCP 配置缺少 --write-policy",
     missingWpDesc: "请复制修复命令在终端运行，以便启用分级写入审批。",
     copyRepairCmd: "复制修复命令",
@@ -245,8 +289,24 @@ const I18N = {
     totalSuffix: " 条",
   },
   en: {
-    brandSub: "Personal Memory Workbench",
+    brandSub: "Memory Workbench",
     localStatus: "Local & Offline Only",
+    quickSearch: "Quick jump...",
+    cmdPlaceholder: "Search memories, people, digests, or run an action...",
+    cmdFooterNav: "↑↓ Select · Enter Open · Esc Close",
+    cmdEmpty: "No matching results",
+    cmdGroupActions: "Quick Actions",
+    cmdGroupSpaces: "Memory Spaces",
+    cmdGroupCards: "Memory Cards",
+    cmdGroupPeople: "People",
+    cmdGroupDigests: "Global Digests",
+    cmdActNewCard: "New Memory Card",
+    cmdActNewPerson: "New Contact",
+    cmdActNewDigest: "New Global Digest",
+    cmdActTheme: "Cycle Light / Dark Theme",
+    cmdActLang: "Switch Language (EN / 中文)",
+    cmdActCatalog: "Export catalog.md",
+    cmdActUnlock: "Unlock Stale Locks",
     navDashboard: "Overview & Audit",
     navMemories: "Memories",
     navPeople: "People",
@@ -285,14 +345,23 @@ const I18N = {
     unfrozenToast: "Hub unfrozen",
     kpiSpaces: "Spaces",
     kpiActiveTodos: "Active To-Dos",
+    kpiConclArchive: "Conclusions & Archive",
+    kpiPeopleDigests: "People & Digests",
     kpiConclusions: "Conclusions",
     kpiArchive: "Archives",
     kpiPeople: "People",
     kpiDigests: "Digests",
     kpiTrash: "Trash",
     kpiBackups: "Backups",
-    spacesOverview: "Spaces Overview",
+    kpiCardsUnit: "total cards",
+    kpiAuditNeedAttention: "audit items to review",
+    kpiAuditClear: "All audits clear",
+    spacesOverview: "Memory Spaces",
     healthStatus: "Health & Locks",
+    healthConfigLabel: "Configuration",
+    healthAlignLabel: "Client Bindings",
+    healthAiLabel: "Global AI Write",
+    healthLocksLabel: "Lock Status",
     auditRadar: "Audit Radar",
     auditAllGood: "No overdue reviews, stale active to-dos, unverified contacts, or broken links found.",
     auditOverdue: "Overdue Reviews",
@@ -303,21 +372,24 @@ const I18N = {
     staleDaysUnit: "days stale",
     lockDead: "Stale Lock",
     lockLive: "Active Lock",
-    noLocks: "No active lock files",
-    configValid: "Config valid",
-    configInvalid: "Config invalid",
+    noLocks: "No active locks",
+    configValid: "Valid",
+    configInvalid: "Invalid",
     configInvalidRestoreHint: "Restore a healthy config/*.toml snapshot under Backups & Config Restore below, or fix config.toml and click Refresh.",
-    alignmentOk: "Bindings aligned",
-    alignmentDrift: "Binding drift detected",
-    aiGlobalRO: "Global AI write OFF",
-    aiGlobalRW: "Global AI write ON",
+    alignmentOk: "Aligned",
+    alignmentDrift: "Drift detected",
+    aiGlobalRO: "OFF (Read-Only)",
+    aiGlobalRW: "ON (Writable)",
     noSpacesHint: "No spaces available yet. Initialize the default office space first.",
     layerAll: "All",
-    layerL0: "Active To-Dos",
+    layerL0: "To-Dos",
     layerL1: "Conclusions",
     layerL2: "Archive",
+    layerL0Full: "Active To-Dos",
+    layerL1Full: "Conclusions",
+    layerL2Full: "Archive",
     searchPlaceholder: "Search titles, tags, or body...",
-    includeInactive: "Include closed / historical",
+    includeInactive: "Include archived",
     newCard: "New Memory",
     edit: "Edit",
     delete: "Delete",
@@ -331,9 +403,11 @@ const I18N = {
     restored: "Restored",
     copy: "Copy",
     copied: "Copied to clipboard",
+    copiedShort: "Copied",
     copyFailed: "Copy failed, please copy manually",
     selectCardHint: "Select an item on the left to view details, or create a new one.",
-    privateSearchHint: "Note: <private> blocks and credentials are redacted from snippets and collapsed by default in detail view.",
+    privacyBadgeLabel: "Private redacted",
+    privateSearchHint: "<private> blocks and credentials are redacted from snippets and collapsed by default in detail view.",
     privateBlockLabel: "Private section collapsed (click to reveal / hide)",
     privateBlockBadge: "Has private",
     visPrivate: "Private only",
@@ -380,7 +454,7 @@ const I18N = {
     conflictLoadLatest: "Load Latest Server Version",
     conflictForceSave: "Save Draft Over Latest Version",
     peopleSearchPlaceholder: "Search name, aliases, org, or role...",
-    peopleAll: "All Statuses",
+    peopleAll: "All",
     peopleVerified: "Verified",
     peopleUnverified: "Unverified",
     peopleInactive: "Inactive",
@@ -431,6 +505,7 @@ const I18N = {
     accessRW: "Read & write",
     settingsSaveBtn: "Save Permissions",
     settingsSaved: "Permissions saved (config.toml backed up)",
+    unsavedChanges: "Unsaved changes",
     missingWpTitle: "Workspace MCP configs missing --write-policy",
     missingWpDesc: "Copy and run the repair command in a terminal to enable tiered write approval.",
     copyRepairCmd: "Copy Repair Command",
@@ -496,6 +571,7 @@ const state = {
 
   dashboard: null,
   settings: null,
+  settingsDraft: null,
   allPeopleCache: [],
 
   // Memories view state
@@ -546,6 +622,12 @@ const state = {
   connectSnippet: null,
   trashItems: [],
   backupItems: [],
+
+  // Quick command palette state
+  cmdOpen: false,
+  cmdQuery: "",
+  cmdIndex: 0,
+  cmdItems: [],
 };
 
 function t(key) {
@@ -584,13 +666,83 @@ function parseListInput(raw) {
     .filter(Boolean);
 }
 
-function layerLabel(layer) {
-  if (layer === "L0") return t("layerL0");
-  if (layer === "L1") return t("layerL1");
-  if (layer === "L2") return t("layerL2");
+function layerLabel(layer, full = false) {
+  if (layer === "L0") return t(full ? "layerL0Full" : "layerL0");
+  if (layer === "L1") return t(full ? "layerL1Full" : "layerL1");
+  if (layer === "L2") return t(full ? "layerL2Full" : "layerL2");
   if (layer === "people") return t("navPeople");
   if (layer === "digest") return t("digestTabList");
   return layer || "";
+}
+
+function statusLabel(raw) {
+  const key = String(raw ?? "").trim().toLowerCase();
+  if (key === "active") return t("statusActive");
+  if (key === "closed") return t("statusClosed");
+  if (key === "archived") return t("statusArchived");
+  if (key === "current") return t("valCurrent");
+  if (key === "superseded") return t("valSuperseded");
+  if (key === "historical") return t("valHistorical");
+  if (key === "deprecated") return t("valDeprecated");
+  return raw || "";
+}
+
+function resolvePersonName(pid) {
+  const hit = state.allPeopleCache.find((p) => p.id === pid);
+  return hit && hit.name ? hit.name : "";
+}
+
+function personInitials(name) {
+  const cleaned = String(name ?? "").trim();
+  if (!cleaned) return "?";
+  // CJK name: show last 1-2 characters or first character if 2+ chars
+  if (/[\u4e00-\u9fff]/.test(cleaned)) {
+    const cjk = cleaned.replace(/\s+/g, "");
+    return cjk.length >= 2 ? cjk.slice(-2) : cjk.slice(0, 1);
+  }
+  const parts = cleaned.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  }
+  return cleaned.slice(0, 2).toUpperCase();
+}
+
+function personAvatarTone(seed) {
+  const str = String(seed ?? "");
+  let hash = 0;
+  for (let i = 0; i < str.length; i += 1) {
+    hash = (hash * 31 + str.charCodeAt(i)) >>> 0;
+  }
+  return `avatar-tone-${hash % 6}`;
+}
+
+function cleanSnippetForList(raw) {
+  let s = String(raw ?? "");
+  // Resolve wikilinks [[p_xxxx|Label]] or [[p_xxxx]] to clean readable names
+  s = s.replace(/\[\[([^\]\n]+)\]\]/g, (_, inner) => {
+    const pipeIdx = inner.indexOf("|");
+    const target = (pipeIdx >= 0 ? inner.slice(0, pipeIdx) : inner).split("#")[0].trim();
+    const label = (pipeIdx >= 0 ? inner.slice(pipeIdx + 1) : "").trim();
+    if (label) return label;
+    if (/^p_[a-f0-9]+$/i.test(target)) {
+      return resolvePersonName(target) || target;
+    }
+    return target;
+  });
+  // Strip raw Markdown formatting noise while preserving [private] markers
+  s = s
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/(^|\s)#{1,6}\s+/g, "$1")
+    .replace(/(^|\s)[-*+]\s+\[[ xX]\]\s+/g, "$1")
+    .replace(/(^|\s)[-*+]\s+/g, "$1")
+    .replace(/(^|\s)>\s+/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/\*([^*]+)\*/g, "$1")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\[([^\]\n]+)\]\([^)\n]+\)/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+  return s;
 }
 
 function safeHref(rawUrl) {
@@ -629,10 +781,12 @@ function renderInlineMarkdown(text) {
       const inner = tok.slice(2, -2).trim();
       const pipeIdx = inner.indexOf("|");
       const rawTarget = (pipeIdx >= 0 ? inner.slice(0, pipeIdx) : inner).split("#")[0].trim();
-      const display = (pipeIdx >= 0 ? inner.slice(pipeIdx + 1) : inner).trim() || rawTarget;
+      const explicitDisplay = pipeIdx >= 0 ? inner.slice(pipeIdx + 1).trim() : "";
       if (/^m_[a-f0-9]+$/i.test(rawTarget)) {
+        const display = explicitDisplay || rawTarget;
         out += `<button type="button" class="wikilink-btn" data-wikilink-kind="card" data-wikilink-id="${escapeHtml(rawTarget)}">${escapeHtml(display)}</button>`;
       } else if (/^p_[a-f0-9]+$/i.test(rawTarget)) {
+        const display = explicitDisplay || resolvePersonName(rawTarget) || rawTarget;
         out += `<button type="button" class="wikilink-btn" data-wikilink-kind="person" data-wikilink-id="${escapeHtml(rawTarget)}">${escapeHtml(display)}</button>`;
       } else {
         out += escapeHtml(tok);
@@ -713,14 +867,25 @@ function renderMarkdownBlocks(rawText) {
       continue;
     }
 
-    // Unordered list
+    // Unordered list (including task checkboxes `- [ ]` / `- [x]`)
     if (/^[ ]{0,3}[-*+][ \t]+/.test(line)) {
       const items = [];
+      let allTasks = true;
       while (i < lines.length && /^[ ]{0,3}[-*+][ \t]+/.test(lines[i])) {
-        items.push(`<li>${renderInlineMarkdown(lines[i].replace(/^[ ]{0,3}[-*+][ \t]+/, ""))}</li>`);
+        const content = lines[i].replace(/^[ ]{0,3}[-*+][ \t]+/, "");
+        const taskMatch = /^\[([ xX])\][ \t]+(.*)$/.exec(content);
+        if (taskMatch) {
+          const checked = taskMatch[1].toLowerCase() === "x";
+          items.push(
+            `<li class="md-task-item"><span class="md-task-box ${checked ? "is-checked" : ""}" aria-hidden="true">${checked ? ICON_CHECK_SM : ""}</span><span class="md-task-text ${checked ? "is-checked" : ""}">${renderInlineMarkdown(taskMatch[2])}</span></li>`
+          );
+        } else {
+          allTasks = false;
+          items.push(`<li>${renderInlineMarkdown(content)}</li>`);
+        }
         i += 1;
       }
-      out.push(`<ul>${items.join("")}</ul>`);
+      out.push(`<ul${allTasks ? ' class="md-task-list"' : ""}>${items.join("")}</ul>`);
       continue;
     }
 
@@ -752,7 +917,7 @@ function renderMarkdownBlocks(rawText) {
 
 function renderPrivatePanel(innerRaw) {
   const safeInner = renderMarkdownBlocks(innerRaw);
-  return `<details class="private-block"><summary class="private-block-summary">${escapeHtml(t("privateBlockLabel"))}</summary><div class="private-block-body">${safeInner}</div></details>`;
+  return `<details class="private-block"><summary class="private-block-summary">${ICON_LOCK}<span>${escapeHtml(t("privateBlockLabel"))}</span></summary><div class="private-block-body">${safeInner}</div></details>`;
 }
 
 function updateSearchInputFocus(root, id, caret) {
@@ -972,6 +1137,20 @@ function getOrCreateTabId() {
   return id;
 }
 
+function updateThemeIcon(theme) {
+  const iconEl = document.getElementById("theme-icon");
+  if (!iconEl) return;
+  if (theme === "dark") {
+    iconEl.innerHTML = '<path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>';
+  } else if (theme === "light") {
+    iconEl.innerHTML =
+      '<circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>';
+  } else {
+    iconEl.innerHTML =
+      '<circle cx="12" cy="12" r="9"></circle><path d="M12 3a9 9 0 0 0 0 18V3z" fill="currentColor" stroke="none"></path>';
+  }
+}
+
 function applyTheme(theme) {
   state.theme = theme;
   try {
@@ -989,6 +1168,7 @@ function applyTheme(theme) {
     labelEl.textContent =
       theme === "light" ? t("themeLight") : theme === "dark" ? t("themeDark") : t("themeAuto");
   }
+  updateThemeIcon(theme);
 }
 
 function applyChromeTranslations() {
@@ -1005,6 +1185,17 @@ function applyChromeTranslations() {
     const key = el.getAttribute("data-i18n");
     if (key) el.textContent = t(key);
   });
+
+  const cmdInput = document.getElementById("cmd-palette-input");
+  if (cmdInput) cmdInput.placeholder = t("cmdPlaceholder");
+  const cmdFooterNav = document.getElementById("cmd-footer-nav");
+  if (cmdFooterNav) cmdFooterNav.textContent = t("cmdFooterNav");
+
+  const shortcutHint = document.getElementById("cmd-shortcut-hint");
+  if (shortcutHint) {
+    const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || "");
+    shortcutHint.textContent = isMac ? "⌘K" : "Ctrl K";
+  }
 
   const authTitle = document.getElementById("auth-gate-title");
   const authDesc = document.getElementById("auth-gate-desc");
@@ -1037,6 +1228,17 @@ function updatePageHeader() {
   if (ps) ps.textContent = t(sk);
 }
 
+function countAuditIssues(audit) {
+  if (!audit) return 0;
+  return (
+    (audit.overdue_reviews?.length || 0) +
+    (audit.stale_active_l0?.length || 0) +
+    (audit.unverified_people?.length || 0) +
+    (audit.broken_links?.length || 0) +
+    (audit.duplicate_titles?.length || 0)
+  );
+}
+
 function updateSidebarBadges() {
   const auditEl = document.getElementById("nav-badge-audit");
   const trashEl = document.getElementById("nav-badge-trash");
@@ -1046,14 +1248,7 @@ function updateSidebarBadges() {
     homeEl.title = state.dashboard.memory_home;
   }
   if (auditEl) {
-    const audit = state.dashboard?.dream_audit;
-    const count = audit
-      ? (audit.overdue_reviews?.length || 0) +
-        (audit.stale_active_l0?.length || 0) +
-        (audit.unverified_people?.length || 0) +
-        (audit.broken_links?.length || 0) +
-        (audit.duplicate_titles?.length || 0)
-      : 0;
+    const count = countAuditIssues(state.dashboard?.dream_audit);
     auditEl.textContent = String(count);
     auditEl.hidden = count === 0;
   }
@@ -1095,6 +1290,7 @@ async function apiRequest(path, options = {}) {
 
 function showAuthGate() {
   clearSearchTimers();
+  closeCommandPalette();
   const shell = document.getElementById("app-shell");
   const gate = document.getElementById("auth-gate");
   if (shell) shell.hidden = true;
@@ -1107,6 +1303,7 @@ function showAuthGate() {
 
 function showShutdownOverlay() {
   clearSearchTimers();
+  closeCommandPalette();
   state.isShutDown = true;
   if (state.heartbeatTimer) {
     clearInterval(state.heartbeatTimer);
@@ -1143,11 +1340,11 @@ function sendTabClose() {
   }).catch(() => {});
 }
 
-async function copyText(text) {
+async function copyText(text, triggerBtn = null) {
+  let ok = false;
   try {
     await navigator.clipboard.writeText(String(text ?? ""));
-    showToast(t("copied"), "ok");
-    return true;
+    ok = true;
   } catch {
     try {
       const ta = document.createElement("textarea");
@@ -1156,18 +1353,25 @@ async function copyText(text) {
       ta.className = "sr-only";
       document.body.appendChild(ta);
       ta.select();
-      const ok = document.execCommand("copy");
+      ok = document.execCommand("copy");
       ta.remove();
-      if (ok) {
-        showToast(t("copied"), "ok");
-        return true;
-      }
     } catch {
-      // ignore fallback error
+      ok = false;
     }
-    showToast(t("copyFailed"), "error");
-    return false;
   }
+  if (ok) {
+    showToast(t("copied"), "ok");
+    if (triggerBtn && triggerBtn.isConnected) {
+      const prev = triggerBtn.textContent;
+      triggerBtn.textContent = `${t("copiedShort")} ✓`;
+      setTimeout(() => {
+        if (triggerBtn.isConnected) triggerBtn.textContent = prev;
+      }, 1600);
+    }
+    return true;
+  }
+  showToast(t("copyFailed"), "error");
+  return false;
 }
 
 function showToast(message, variant = "info", action = null) {
@@ -1199,6 +1403,7 @@ function showToast(message, variant = "info", action = null) {
 let activeModalCancel = null;
 
 function openModal({ title, bodyHtml, buttons = [], onBind = null, onClose = null }) {
+  closeCommandPalette();
   const backdrop = document.getElementById("modal-root");
   const titleEl = document.getElementById("modal-title");
   const bodyEl = document.getElementById("modal-body");
@@ -1352,6 +1557,270 @@ function openVersionConflictModal({ draft, serverCard, onLoadLatest, onForceSave
 }
 
 // ---------------------------------------------------------------------------
+// Quick Command & Search Palette (Cmd/Ctrl + K)
+// ---------------------------------------------------------------------------
+
+function buildCommandItems(rawQuery) {
+  const q = String(rawQuery ?? "").trim().toLowerCase();
+  const matches = (...parts) => !q || parts.some((p) => String(p ?? "").toLowerCase().includes(q));
+  const groups = [];
+
+  // 1. Spaces
+  const spaces = state.dashboard?.overview?.spaces || [];
+  const spaceRows = spaces
+    .filter((sp) => matches(sp.space_id, sp.preset, t("spacesOverview")))
+    .map((sp) => ({
+      id: `space:${sp.space_id}`,
+      title: sp.space_id,
+      meta: `${layerLabel("L0")} ${sp.counts?.L0_active || 0} · ${layerLabel("L1")} ${sp.counts?.L1_current || 0}`,
+      badge: sp.read_only ? t("readonlyTag") : t("writableTag"),
+      run: async () => {
+        state.memSpaceId = sp.space_id;
+        state.memSelectedId = "";
+        state.memSelectedCard = null;
+        state.memEditing = false;
+        await switchView("memories");
+      },
+    }));
+  if (spaceRows.length) groups.push({ label: t("cmdGroupSpaces"), items: spaceRows });
+
+  // 2. Memories (current space items)
+  const cardRows = state.memItems
+    .filter((c) => matches(c.title, c.id, c.snippet, (c.tags || []).join(" ")))
+    .slice(0, 8)
+    .map((c) => ({
+      id: `card:${c.id}`,
+      title: c.title || t("untitled"),
+      meta: `${state.memSpaceId} · ${c.updated || ""}`,
+      badge: layerLabel(c.layer),
+      run: async () => {
+        await navigateToCard(state.memSpaceId, c.id);
+      },
+    }));
+  if (cardRows.length) groups.push({ label: t("cmdGroupCards"), items: cardRows });
+
+  // 3. People
+  const peopleRows = state.allPeopleCache
+    .filter((p) => matches(p.name, p.id, p.org, p.role, (p.aliases || []).join(" ")))
+    .slice(0, 6)
+    .map((p) => ({
+      id: `person:${p.id}`,
+      title: p.name,
+      meta: [p.org, p.role].filter(Boolean).join(" · ") || p.id,
+      badge: p.status === "verified" ? t("peopleVerified") : t("peopleUnverified"),
+      run: async () => {
+        await navigateToPerson(p.id);
+      },
+    }));
+  if (peopleRows.length) groups.push({ label: t("cmdGroupPeople"), items: peopleRows });
+
+  // 4. Digests
+  const digestRows = state.digestItems
+    .filter((d) => matches(d.title, d.id, d.period, d.snippet))
+    .slice(0, 5)
+    .map((d) => ({
+      id: `digest:${d.id}`,
+      title: d.title,
+      meta: d.period || d.updated || "",
+      badge: d.digest_kind === "periodic" ? t("digestPeriodic") : t("digestActive"),
+      run: async () => {
+        state.digestTab = "digests";
+        state.digestSelectedId = d.id;
+        state.digestEditing = false;
+        await switchView("digest");
+      },
+    }));
+  if (digestRows.length) groups.push({ label: t("cmdGroupDigests"), items: digestRows });
+
+  // 5. Actions
+  const actions = [];
+  if (state.dashboard?.initialized && spaces.length) {
+    actions.push({
+      id: "act:new-card",
+      title: t("cmdActNewCard"),
+      meta: state.memSpaceId || spaces[0].space_id,
+      badge: t("navMemories"),
+      run: async () => {
+        if (!state.memSpaceId) state.memSpaceId = spaces[0].space_id;
+        await switchView("memories");
+        startNewCardDraft();
+        renderCurrentView();
+      },
+    });
+    actions.push({
+      id: "act:new-person",
+      title: t("cmdActNewPerson"),
+      meta: "people/",
+      badge: t("navPeople"),
+      run: async () => {
+        await switchView("people");
+        startNewPersonDraft();
+        renderCurrentView();
+      },
+    });
+    actions.push({
+      id: "act:new-digest",
+      title: t("cmdActNewDigest"),
+      meta: "user/digest/",
+      badge: t("navDigest"),
+      run: async () => {
+        state.digestTab = "digests";
+        await switchView("digest");
+        startNewDigestDraft();
+        renderCurrentView();
+      },
+    });
+    actions.push({
+      id: "act:catalog",
+      title: t("cmdActCatalog"),
+      meta: "user/catalog.md",
+      badge: t("navDashboard"),
+      run: async () => {
+        try {
+          await apiRequest("/api/ops/write-catalog", { method: "POST", body: {} });
+          showToast(t("catalogExported"), "ok");
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      },
+    });
+  }
+  actions.push(
+    {
+      id: "act:nav-dashboard",
+      title: t("navDashboard"),
+      meta: "",
+      badge: "View",
+      run: () => switchView("dashboard"),
+    },
+    {
+      id: "act:nav-settings",
+      title: t("navSettings"),
+      meta: "",
+      badge: "View",
+      run: () => switchView("settings"),
+    },
+    {
+      id: "act:theme",
+      title: t("cmdActTheme"),
+      meta: state.theme,
+      badge: "UI",
+      run: () => {
+        const next = state.theme === "auto" ? "light" : state.theme === "light" ? "dark" : "auto";
+        applyTheme(next);
+      },
+    },
+    {
+      id: "act:lang",
+      title: t("cmdActLang"),
+      meta: state.lang.toUpperCase(),
+      badge: "UI",
+      run: async () => {
+        state.lang = state.lang === "zh" ? "en" : "zh";
+        try {
+          localStorage.setItem(LANG_STORAGE_KEY, state.lang);
+        } catch {
+          // ignore
+        }
+        applyChromeTranslations();
+        if (state.view === "settings") await loadConnectSnippet();
+        renderCurrentView();
+      },
+    },
+    {
+      id: "act:unlock",
+      title: t("cmdActUnlock"),
+      meta: "",
+      badge: "Ops",
+      run: async () => {
+        try {
+          const res = await apiRequest("/api/ops/unlock", { method: "POST", body: { force: false } });
+          showToast(`${t("unlockedToast")}: ${(res.removed || []).length}`, "ok");
+          await refreshCurrentView();
+        } catch (err) {
+          showToast(err.message, "error");
+        }
+      },
+    }
+  );
+  const filteredActions = actions.filter((a) => matches(a.title, a.meta, a.badge));
+  if (filteredActions.length) groups.push({ label: t("cmdGroupActions"), items: filteredActions });
+
+  return groups;
+}
+
+function renderCommandPaletteList() {
+  const listEl = document.getElementById("cmd-palette-list");
+  if (!listEl) return;
+  const groups = buildCommandItems(state.cmdQuery);
+  const flat = [];
+  let html = "";
+  for (const grp of groups) {
+    html += `<div class="cmd-group-label">${escapeHtml(grp.label)}</div>`;
+    for (const item of grp.items) {
+      const idx = flat.length;
+      flat.push(item);
+      html += `<button type="button" class="cmd-row ${idx === state.cmdIndex ? "is-active" : ""}" role="option" aria-selected="${idx === state.cmdIndex ? "true" : "false"}" data-cmd-idx="${idx}">
+        <span class="cmd-row-main">
+          <span class="badge">${escapeHtml(item.badge)}</span>
+          <span class="cmd-row-title">${escapeHtml(item.title)}</span>
+        </span>
+        ${item.meta ? `<span class="cmd-row-meta">${escapeHtml(item.meta)}</span>` : ""}
+      </button>`;
+    }
+  }
+  state.cmdItems = flat;
+  if (state.cmdIndex >= flat.length) state.cmdIndex = Math.max(0, flat.length - 1);
+  listEl.innerHTML = html || `<div class="list-empty">${escapeHtml(t("cmdEmpty"))}</div>`;
+
+  listEl.querySelectorAll("[data-cmd-idx]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const idx = Number(btn.getAttribute("data-cmd-idx"));
+      const item = state.cmdItems[idx];
+      closeCommandPalette();
+      if (item && typeof item.run === "function") await item.run();
+    });
+  });
+
+  const activeEl = listEl.querySelector(".cmd-row.is-active");
+  if (activeEl && typeof activeEl.scrollIntoView === "function") {
+    activeEl.scrollIntoView({ block: "nearest" });
+  }
+}
+
+async function openCommandPalette() {
+  const backdrop = document.getElementById("cmd-palette-root");
+  const input = document.getElementById("cmd-palette-input");
+  if (!backdrop || !input) return;
+  closeModal();
+  state.cmdOpen = true;
+  state.cmdQuery = "";
+  state.cmdIndex = 0;
+  input.value = "";
+  backdrop.hidden = false;
+  renderCommandPaletteList();
+  input.focus();
+
+  // Warm caches in background if empty so search spans cards, people, and digests
+  const tasks = [];
+  if (state.dashboard?.initialized) {
+    if (!state.allPeopleCache.length) tasks.push(ensurePeopleCache());
+    if (!state.memItems.length && state.memSpaceId) tasks.push(loadMemoriesList());
+    if (!state.digestItems.length) tasks.push(loadDigestsList());
+  }
+  if (tasks.length) {
+    await Promise.allSettled(tasks);
+    if (state.cmdOpen) renderCommandPaletteList();
+  }
+}
+
+function closeCommandPalette() {
+  const backdrop = document.getElementById("cmd-palette-root");
+  if (backdrop) backdrop.hidden = true;
+  state.cmdOpen = false;
+}
+
+// ---------------------------------------------------------------------------
 // Data Loaders & Cross-View Navigation
 // ---------------------------------------------------------------------------
 
@@ -1465,6 +1934,48 @@ async function loadProfileData() {
   state.profileData = await apiRequest("/api/profile");
 }
 
+function initSettingsDraftFromServer(s) {
+  if (!s || !s.initialized || s.config_valid === false) {
+    state.settingsDraft = null;
+    return;
+  }
+  const spaceReadOnly = {};
+  for (const sp of s.spaces || []) {
+    spaceReadOnly[sp.space_id] = Boolean(sp.read_only);
+  }
+  const workspacePeopleAccess = {};
+  for (const ws of s.workspaces || []) {
+    workspacePeopleAccess[ws.workspace] = ws.people_access || "none";
+  }
+  state.settingsDraft = {
+    global_read_only: Boolean(s.global_read_only),
+    people_read_only: Boolean(s.people_read_only),
+    digest_read_only: Boolean(s.digest_read_only),
+    profile_read_only: Boolean(s.profile_read_only),
+    space_read_only: spaceReadOnly,
+    workspace_people_access: workspacePeopleAccess,
+  };
+}
+
+function isSettingsDraftDirty() {
+  const s = state.settings;
+  const d = state.settingsDraft;
+  if (!s || !d || !s.initialized || s.config_valid === false) return false;
+  if (Boolean(s.global_read_only) !== Boolean(d.global_read_only)) return true;
+  if (Boolean(s.people_read_only) !== Boolean(d.people_read_only)) return true;
+  if (Boolean(s.digest_read_only) !== Boolean(d.digest_read_only)) return true;
+  if (Boolean(s.profile_read_only) !== Boolean(d.profile_read_only)) return true;
+  for (const sp of s.spaces || []) {
+    if (Boolean(sp.read_only) !== Boolean(d.space_read_only[sp.space_id])) return true;
+  }
+  for (const ws of s.workspaces || []) {
+    if ((ws.people_access || "none") !== (d.workspace_people_access[ws.workspace] || "none")) {
+      return true;
+    }
+  }
+  return false;
+}
+
 async function loadSettingsAndRecovery() {
   const [settingsRes, trashRes, backupsRes] = await Promise.allSettled([
     apiRequest("/api/settings"),
@@ -1473,6 +1984,7 @@ async function loadSettingsAndRecovery() {
   ]);
   if (settingsRes.status === "fulfilled") {
     state.settings = settingsRes.value;
+    initSettingsDraftFromServer(state.settings);
   } else {
     state.settings = {
       initialized: true,
@@ -1486,6 +1998,7 @@ async function loadSettingsAndRecovery() {
       workspaces: [],
       missing_write_policy_bindings: [],
     };
+    state.settingsDraft = null;
     showToast(settingsRes.reason?.message || "Failed to load settings", "error");
   }
   if (trashRes.status === "fulfilled") {
@@ -1537,39 +2050,81 @@ async function switchView(viewName, { reload = true } = {}) {
   }
 }
 
+async function autoSelectFirstMemoryIfNeeded() {
+  if (state.memEditing || !state.memItems.length) return;
+  const stillExists = state.memSelectedId && state.memItems.some((c) => c.id === state.memSelectedId);
+  if (!stillExists) {
+    state.memSelectedId = state.memItems[0].id;
+  }
+  if (state.memSelectedId) {
+    try {
+      await loadCardDetail(state.memSpaceId, state.memSelectedId);
+    } catch {
+      state.memSelectedId = "";
+      state.memSelectedCard = null;
+    }
+  }
+}
+
+async function autoSelectFirstPersonIfNeeded() {
+  if (state.peopleEditing || !state.peopleItems.length) return;
+  const stillExists = state.peopleSelectedId && state.peopleItems.some((p) => p.id === state.peopleSelectedId);
+  if (!stillExists) {
+    state.peopleSelectedId = state.peopleItems[0].id;
+  }
+  if (state.peopleSelectedId) {
+    try {
+      await loadPersonDetail(state.peopleSelectedId);
+    } catch {
+      state.peopleSelectedId = "";
+      state.peopleSelectedCard = null;
+    }
+  }
+}
+
+async function autoSelectFirstDigestIfNeeded() {
+  if (state.digestEditing || !state.digestItems.length) return;
+  const stillExists = state.digestSelectedId && state.digestItems.some((d) => d.id === state.digestSelectedId);
+  if (!stillExists) {
+    state.digestSelectedId = state.digestItems[0].id;
+  }
+  if (state.digestSelectedId) {
+    try {
+      await loadDigestDetail(state.digestSelectedId);
+    } catch {
+      state.digestSelectedId = "";
+      state.digestSelectedCard = null;
+    }
+  }
+}
+
 async function refreshCurrentView() {
   clearSearchTimers();
   try {
     await loadDashboard();
     if (state.view === "memories") {
       await Promise.all([loadMemoriesList(), ensurePeopleCache()]);
-      if (state.memSelectedId && !state.memEditing) {
-        try {
-          await loadCardDetail(state.memSpaceId, state.memSelectedId);
-        } catch {
-          state.memSelectedId = "";
-          state.memSelectedCard = null;
-        }
+      if (state.memItems.length) {
+        await autoSelectFirstMemoryIfNeeded();
+      } else if (!state.memEditing) {
+        state.memSelectedId = "";
+        state.memSelectedCard = null;
       }
     } else if (state.view === "people") {
       await loadPeopleList();
-      if (state.peopleSelectedId && !state.peopleEditing) {
-        try {
-          await loadPersonDetail(state.peopleSelectedId);
-        } catch {
-          state.peopleSelectedId = "";
-          state.peopleSelectedCard = null;
-        }
+      if (state.peopleItems.length) {
+        await autoSelectFirstPersonIfNeeded();
+      } else if (!state.peopleEditing) {
+        state.peopleSelectedId = "";
+        state.peopleSelectedCard = null;
       }
     } else if (state.view === "digest") {
       await Promise.all([loadDigestsList(), loadProfileData()]);
-      if (state.digestSelectedId && !state.digestEditing) {
-        try {
-          await loadDigestDetail(state.digestSelectedId);
-        } catch {
-          state.digestSelectedId = "";
-          state.digestSelectedCard = null;
-        }
+      if (state.digestItems.length) {
+        await autoSelectFirstDigestIfNeeded();
+      } else if (!state.digestEditing) {
+        state.digestSelectedId = "";
+        state.digestSelectedCard = null;
       }
     } else if (state.view === "settings") {
       await loadSettingsAndRecovery();
@@ -1641,10 +2196,38 @@ async function handleInitOfficeDefault() {
 // View 1: Dashboard (总览与体检)
 // ---------------------------------------------------------------------------
 
+function renderDashboardSkeleton() {
+  return `<div class="stack-lg">
+    <div class="metric-strip">
+      ${[0, 1, 2, 3]
+        .map(
+          () => `<div class="metric-cell">
+            <div class="skeleton-line skeleton-line-sm"></div>
+            <div class="skeleton-line skeleton-line-lg"></div>
+            <div class="skeleton-line skeleton-line-sm"></div>
+          </div>`
+        )
+        .join("")}
+    </div>
+    <div class="dashboard-grid">
+      <div class="panel stack-md">
+        <div class="skeleton-line skeleton-line-sm"></div>
+        <div class="skeleton-line"></div>
+        <div class="skeleton-line"></div>
+      </div>
+      <div class="panel stack-md">
+        <div class="skeleton-line skeleton-line-sm"></div>
+        <div class="skeleton-line"></div>
+        <div class="skeleton-line"></div>
+      </div>
+    </div>
+  </div>`;
+}
+
 function renderDashboardView(root) {
   const dash = state.dashboard;
   if (!dash) {
-    root.innerHTML = `<div class="panel muted">${escapeHtml(t("loading"))}</div>`;
+    root.innerHTML = renderDashboardSkeleton();
     return;
   }
   const doc = dash.doctor || {};
@@ -1661,6 +2244,11 @@ function renderDashboardView(root) {
     l1Count += (sp.counts?.L1_current || 0) + (sp.counts?.L1_other || 0);
     l2Count += sp.counts?.L2 || 0;
   }
+  const totalCards = l0Active + l1Count + l2Count;
+  const peopleTotal = ov?.people?.total ?? doc.people_count ?? 0;
+  const peopleVerified = ov?.people?.verified ?? 0;
+  const digestTotal = ov?.digest?.total ?? doc.digest_count ?? 0;
+  const auditCount = countAuditIssues(audit);
 
   const configErrorBanner =
     dash.initialized && doc.config_valid === false
@@ -1669,6 +2257,7 @@ function renderDashboardView(root) {
             <div class="banner-title">${escapeHtml(t("configInvalid"))}</div>
             <div class="banner-desc mono small">${escapeHtml(doc.config_error || "")}</div>
           </div>
+          <button type="button" id="btn-goto-settings-fix" class="btn btn-secondary btn-sm">${escapeHtml(t("navSettings"))}</button>
         </div>`
       : "";
 
@@ -1695,94 +2284,87 @@ function renderDashboardView(root) {
   const locksHtml = (doc.locks || []).length
     ? (doc.locks || [])
         .map(
-          (lk) => `<div class="row-between small">
-            <span class="mono">${escapeHtml(lk.file)}</span>
+          (lk) => `<div class="health-kv">
+            <span class="mono small">${escapeHtml(lk.file)}</span>
             <span class="badge ${lk.alive === false ? "badge-danger" : "badge-ok"}">${escapeHtml(lk.alive === false ? t("lockDead") : t("lockLive"))}${lk.pid ? ` · PID ${escapeHtml(lk.pid)}` : ""}</span>
           </div>`
         )
         .join("")
-    : `<div class="muted small">${escapeHtml(t("noLocks"))}</div>`;
+    : `<div class="health-kv"><span class="health-kv-label">${escapeHtml(t("healthLocksLabel"))}</span><span class="small muted">${escapeHtml(t("noLocks"))}</span></div>`;
 
   const spacesHtml = spaces.length
-    ? `<div class="space-summary-grid">${spaces
+    ? `<div class="hairline-list">${spaces
         .map(
-          (sp) => `<div class="space-summary-card">
-            <div class="row-between">
-              <strong class="mono">${escapeHtml(sp.space_id)}</strong>
+          (sp) => `<button type="button" class="space-row" data-open-space="${escapeHtml(sp.space_id)}">
+            <div class="space-row-main">
+              <span class="space-row-name mono">${escapeHtml(sp.space_id)}</span>
               <span class="badge ${sp.read_only ? "" : "badge-ok"}">${escapeHtml(sp.read_only ? t("readonlyTag") : t("writableTag"))}</span>
+              <span class="badge">${escapeHtml(sp.storage_mode === "in_repo" ? t("storageInRepo") : t("storageExternal"))}</span>
             </div>
-            <div class="row-wrap small muted">
-              <span>${escapeHtml(sp.storage_mode === "in_repo" ? t("storageInRepo") : t("storageExternal"))}</span>
-              <span>·</span>
-              <span>${escapeHtml(t("layerL0"))} ${sp.counts?.L0_active || 0}</span>
-              <span>·</span>
-              <span>${escapeHtml(t("layerL1"))} ${sp.counts?.L1_current || 0}</span>
-              <span>·</span>
-              <span>${escapeHtml(t("layerL2"))} ${sp.counts?.L2 || 0}</span>
+            <div class="space-row-stats">
+              <span class="space-row-stat"><span class="muted">${escapeHtml(t("layerL0"))}</span> <strong>${sp.counts?.L0_active || 0}</strong></span>
+              <span class="space-row-stat"><span class="muted">${escapeHtml(t("layerL1"))}</span> <strong>${sp.counts?.L1_current || 0}</strong></span>
+              <span class="space-row-stat"><span class="muted">${escapeHtml(t("layerL2"))}</span> <strong>${sp.counts?.L2 || 0}</strong></span>
+              <span class="space-row-arrow">${ICON_ARROW_RIGHT}</span>
             </div>
-            <div>
-              <button type="button" class="btn btn-secondary btn-xs" data-open-space="${escapeHtml(sp.space_id)}">${escapeHtml(t("navMemories"))} →</button>
-            </div>
-          </div>`
+          </button>`
         )
         .join("")}</div>`
-    : `<div class="muted">${escapeHtml(t("noSpacesHint"))}</div>`;
+    : `<div class="panel-flush-body muted">${escapeHtml(t("noSpacesHint"))}</div>`;
 
-  let auditBodyHtml = `<div class="muted">${escapeHtml(t("noSpacesHint"))}</div>`;
+  let auditBodyHtml = `<div class="panel-flush-body muted">${escapeHtml(t("noSpacesHint"))}</div>`;
   if (audit) {
     const overdue = audit.overdue_reviews || [];
     const staleL0 = audit.stale_active_l0 || [];
     const unverified = audit.unverified_people || [];
     const broken = audit.broken_links || [];
     const dupes = audit.duplicate_titles || [];
-    const totalIssues =
-      overdue.length + staleL0.length + unverified.length + broken.length + dupes.length;
-    if (totalIssues === 0) {
-      auditBodyHtml = `<div class="banner banner-ok"><div class="banner-content">${escapeHtml(t("auditAllGood"))}</div></div>`;
+    if (auditCount === 0) {
+      auditBodyHtml = `<div class="panel-flush-body"><div class="banner banner-ok"><div class="banner-content"><div class="banner-desc">${escapeHtml(t("auditAllGood"))}</div></div></div></div>`;
     } else {
       const sections = [];
       if (overdue.length) {
-        sections.push(`<div class="audit-group">
-          <div class="audit-group-head"><span>${escapeHtml(t("auditOverdue"))}</span><span class="badge badge-warn">${overdue.length}</span></div>
+        sections.push(`<div class="audit-section">
+          <div class="audit-section-head"><span>${escapeHtml(t("auditOverdue"))}</span><span class="badge badge-warn">${overdue.length}</span></div>
           ${overdue
             .map(
               (item) => `<button type="button" class="audit-item" data-jump-card-space="${escapeHtml(item.space_id)}" data-jump-card-id="${escapeHtml(item.id)}">
-                <span>${escapeHtml(item.title)}</span>
-                <span class="audit-item-meta">${escapeHtml(item.space_id)} · ${escapeHtml(item.review_due)}</span>
+                <span class="audit-item-title">${escapeHtml(item.title)}</span>
+                <span class="audit-item-meta"><span>${escapeHtml(item.space_id)} · ${escapeHtml(item.review_due)}</span><span class="audit-item-arrow">${ICON_ARROW_RIGHT}</span></span>
               </button>`
             )
             .join("")}
         </div>`);
       }
       if (staleL0.length) {
-        sections.push(`<div class="audit-group">
-          <div class="audit-group-head"><span>${escapeHtml(t("auditStaleL0"))}</span><span class="badge badge-warn">${staleL0.length}</span></div>
+        sections.push(`<div class="audit-section">
+          <div class="audit-section-head"><span>${escapeHtml(t("auditStaleL0"))}</span><span class="badge badge-warn">${staleL0.length}</span></div>
           ${staleL0
             .map(
               (item) => `<button type="button" class="audit-item" data-jump-card-space="${escapeHtml(item.space_id)}" data-jump-card-id="${escapeHtml(item.id)}">
-                <span>${escapeHtml(item.title)}</span>
-                <span class="audit-item-meta">${escapeHtml(item.space_id)} · ${escapeHtml(item.days_stale)} ${escapeHtml(t("staleDaysUnit"))}</span>
+                <span class="audit-item-title">${escapeHtml(item.title)}</span>
+                <span class="audit-item-meta"><span>${escapeHtml(item.space_id)} · ${escapeHtml(item.days_stale)} ${escapeHtml(t("staleDaysUnit"))}</span><span class="audit-item-arrow">${ICON_ARROW_RIGHT}</span></span>
               </button>`
             )
             .join("")}
         </div>`);
       }
       if (unverified.length) {
-        sections.push(`<div class="audit-group">
-          <div class="audit-group-head"><span>${escapeHtml(t("auditUnverifiedPeople"))}</span><span class="badge badge-warn">${unverified.length}</span></div>
+        sections.push(`<div class="audit-section">
+          <div class="audit-section-head"><span>${escapeHtml(t("auditUnverifiedPeople"))}</span><span class="badge badge-warn">${unverified.length}</span></div>
           ${unverified
             .map(
               (item) => `<button type="button" class="audit-item" data-jump-person="${escapeHtml(item.id)}">
-                <span>${escapeHtml(item.name)}</span>
-                <span class="audit-item-meta">${escapeHtml(item.org || item.role || item.id)}</span>
+                <span class="audit-item-title">${escapeHtml(item.name)}</span>
+                <span class="audit-item-meta"><span>${escapeHtml(item.org || item.role || item.id)}</span><span class="audit-item-arrow">${ICON_ARROW_RIGHT}</span></span>
               </button>`
             )
             .join("")}
         </div>`);
       }
       if (broken.length) {
-        sections.push(`<div class="audit-group">
-          <div class="audit-group-head"><span>${escapeHtml(t("auditBrokenLinks"))}</span><span class="badge badge-danger">${broken.length}</span></div>
+        sections.push(`<div class="audit-section">
+          <div class="audit-section-head"><span>${escapeHtml(t("auditBrokenLinks"))}</span><span class="badge badge-danger">${broken.length}</span></div>
           ${broken
             .map(
               (item) => `<button type="button" class="audit-item" ${
@@ -1790,7 +2372,7 @@ function renderDashboardView(root) {
                   ? `data-jump-person="${escapeHtml(item.source_id)}"`
                   : `data-jump-card-space="${escapeHtml(item.space_id || "")}" data-jump-card-id="${escapeHtml(item.source_id)}"`
               }>
-                <span>${escapeHtml(item.source_id)} → <span class="mono">${escapeHtml(item.target)}</span></span>
+                <span class="audit-item-title">${escapeHtml(item.source_id)} → <span class="mono">${escapeHtml(item.target)}</span></span>
                 <span class="audit-item-meta">${escapeHtml(item.link_type)}</span>
               </button>`
             )
@@ -1798,8 +2380,8 @@ function renderDashboardView(root) {
         </div>`);
       }
       if (dupes.length) {
-        sections.push(`<div class="audit-group">
-          <div class="audit-group-head"><span>${escapeHtml(t("auditDupTitles"))}</span><span class="badge badge-warn">${dupes.length}</span></div>
+        sections.push(`<div class="audit-section">
+          <div class="audit-section-head"><span>${escapeHtml(t("auditDupTitles"))}</span><span class="badge badge-warn">${dupes.length}</span></div>
           ${dupes
             .map(
               (item) => `<button type="button" class="audit-item" ${
@@ -1807,14 +2389,14 @@ function renderDashboardView(root) {
                   ? `data-jump-person="${escapeHtml(item.ids?.[0] || "")}"`
                   : `data-jump-card-space="${escapeHtml(item.space_id || "")}" data-jump-card-id="${escapeHtml(item.ids?.[0] || "")}"`
               }>
-                <span>${escapeHtml(item.titles?.[0] || item.normalized_title)}</span>
+                <span class="audit-item-title">${escapeHtml(item.titles?.[0] || item.normalized_title)}</span>
                 <span class="audit-item-meta">${escapeHtml((item.ids || []).join(", "))}</span>
               </button>`
             )
             .join("")}
         </div>`);
       }
-      auditBodyHtml = `<div class="stack-sm">${sections.join("")}</div>`;
+      auditBodyHtml = `<div class="hairline-list">${sections.join("")}</div>`;
     }
   }
 
@@ -1823,57 +2405,118 @@ function renderDashboardView(root) {
     ${onboardBanner}
     ${frozenBanner}
 
-    <div class="kpi-grid">
-      <div class="kpi-card"><div class="kpi-label">${escapeHtml(t("kpiSpaces"))}</div><div class="kpi-value">${spaces.length}</div></div>
-      <div class="kpi-card"><div class="kpi-label">${escapeHtml(t("kpiActiveTodos"))}</div><div class="kpi-value">${l0Active}</div></div>
-      <div class="kpi-card"><div class="kpi-label">${escapeHtml(t("kpiConclusions"))}</div><div class="kpi-value">${l1Count}</div></div>
-      <div class="kpi-card"><div class="kpi-label">${escapeHtml(t("kpiArchive"))}</div><div class="kpi-value">${l2Count}</div></div>
-      <div class="kpi-card"><div class="kpi-label">${escapeHtml(t("kpiPeople"))}</div><div class="kpi-value">${ov?.people?.total ?? doc.people_count ?? 0}</div><div class="kpi-sub">${escapeHtml(t("peopleVerified"))}: ${ov?.people?.verified ?? 0}</div></div>
-      <div class="kpi-card"><div class="kpi-label">${escapeHtml(t("kpiDigests"))}</div><div class="kpi-value">${ov?.digest?.total ?? doc.digest_count ?? 0}</div></div>
-      <div class="kpi-card"><div class="kpi-label">${escapeHtml(t("kpiTrash"))}</div><div class="kpi-value">${doc.trash_count ?? 0}</div></div>
-      <div class="kpi-card"><div class="kpi-label">${escapeHtml(t("kpiBackups"))}</div><div class="kpi-value">${doc.backup_count ?? 0}</div></div>
-    </div>
+    <section class="metric-strip" aria-label="Summary metrics">
+      <button type="button" class="metric-cell" data-metric-nav="memories">
+        <div class="metric-label"><span>${escapeHtml(t("kpiSpaces"))}</span></div>
+        <div class="metric-value">${spaces.length}</div>
+        <div class="metric-sub">${totalCards} ${escapeHtml(t("kpiCardsUnit"))}</div>
+      </button>
+
+      <button type="button" class="metric-cell" data-metric-nav="l0">
+        <div class="metric-label"><span>${escapeHtml(t("kpiActiveTodos"))}</span></div>
+        <div class="metric-value">${l0Active}</div>
+        <div class="metric-sub">
+          <span class="status-dot ${auditCount > 0 ? "status-dot-warn" : "status-dot-ok"}" aria-hidden="true"></span>
+          <span>${auditCount > 0 ? `${auditCount} ${escapeHtml(t("kpiAuditNeedAttention"))}` : escapeHtml(t("kpiAuditClear"))}</span>
+        </div>
+      </button>
+
+      <button type="button" class="metric-cell" data-metric-nav="l1">
+        <div class="metric-label"><span>${escapeHtml(t("kpiConclArchive"))}</span></div>
+        <div class="metric-value">${l1Count + l2Count}</div>
+        <div class="metric-sub">${escapeHtml(t("layerL1"))} ${l1Count} · ${escapeHtml(t("layerL2"))} ${l2Count}</div>
+      </button>
+
+      <button type="button" class="metric-cell" data-metric-nav="people">
+        <div class="metric-label"><span>${escapeHtml(t("kpiPeopleDigests"))}</span></div>
+        <div class="metric-value">${peopleTotal + digestTotal}</div>
+        <div class="metric-sub">${escapeHtml(t("peopleVerified"))} ${peopleVerified}/${peopleTotal} · ${escapeHtml(t("kpiDigests"))} ${digestTotal}</div>
+      </button>
+    </section>
 
     <div class="dashboard-grid">
-      <section class="panel">
-        <div class="panel-header">
-          <div>
-            <h2 class="panel-title">${escapeHtml(t("healthStatus"))}</h2>
+      <div class="stack-lg">
+        <section class="panel panel-flush">
+          <div class="panel-flush-head">
+            <h2 class="panel-title">${escapeHtml(t("auditRadar"))}</h2>
+            <span class="badge ${auditCount > 0 ? "badge-warn" : "badge-ok"}">${auditCount > 0 ? auditCount : escapeHtml(t("healthy"))}</span>
           </div>
-          <span class="badge ${doc.healthy ? "badge-ok" : "badge-warn"}">${escapeHtml(doc.healthy ? t("healthy") : t("unhealthy"))}</span>
+          ${auditBodyHtml}
+        </section>
+
+        <section class="panel panel-flush">
+          <div class="panel-flush-head">
+            <h2 class="panel-title">${escapeHtml(t("spacesOverview"))}</h2>
+            <span class="small muted tabular">${spaces.length}</span>
+          </div>
+          ${spacesHtml}
+        </section>
+      </div>
+
+      <section class="panel stack-md">
+        <div class="row-between">
+          <h2 class="panel-title">${escapeHtml(t("healthStatus"))}</h2>
+          <span class="badge ${doc.healthy ? "badge-ok" : "badge-warn"}">
+            <span class="status-dot ${doc.healthy ? "status-dot-ok" : "status-dot-warn"}"></span>
+            ${escapeHtml(doc.healthy ? t("healthy") : t("unhealthy"))}
+          </span>
         </div>
-        <div class="stack-sm">
-          <div class="row-wrap">
+
+        <div class="hairline-list">
+          <div class="health-kv">
+            <span class="health-kv-label">${escapeHtml(t("healthConfigLabel"))}</span>
             <span class="badge ${doc.config_valid ? "badge-ok" : "badge-danger"}">${escapeHtml(doc.config_valid ? t("configValid") : t("configInvalid"))}</span>
+          </div>
+          <div class="health-kv">
+            <span class="health-kv-label">${escapeHtml(t("healthAlignLabel"))}</span>
             <span class="badge ${doc.alignment?.aligned ? "badge-ok" : "badge-warn"}">${escapeHtml(doc.alignment?.aligned ? t("alignmentOk") : t("alignmentDrift"))}</span>
+          </div>
+          <div class="health-kv">
+            <span class="health-kv-label">${escapeHtml(t("healthAiLabel"))}</span>
             <span class="badge ${doc.global_read_only === false ? "badge-accent" : ""}">${escapeHtml(doc.global_read_only === false ? t("aiGlobalRW") : t("aiGlobalRO"))}</span>
           </div>
           ${locksHtml}
-          <div class="row-wrap">
-            <button type="button" id="btn-unlock" class="btn btn-secondary btn-sm">${escapeHtml(t("unlockBtn"))}</button>
-            <button type="button" id="btn-unfreeze" class="btn btn-secondary btn-sm" ${doc.frozen ? "" : "disabled"}>${escapeHtml(t("unfreezeBtn"))}</button>
-            <button type="button" id="btn-export-catalog" class="btn btn-secondary btn-sm" ${dash.initialized ? "" : "disabled"}>${escapeHtml(t("exportCatalogBtn"))}</button>
-          </div>
+          <button type="button" class="health-link-row" data-goto-settings="recovery">
+            <span class="health-kv-label">${escapeHtml(t("kpiTrash"))} / ${escapeHtml(t("kpiBackups"))}</span>
+            <span class="small tabular muted">${doc.trash_count ?? 0} / ${doc.backup_count ?? 0} →</span>
+          </button>
         </div>
-      </section>
 
-      <section class="panel">
-        <div class="panel-header">
-          <h2 class="panel-title">${escapeHtml(t("auditRadar"))}</h2>
+        <div class="health-actions">
+          <button type="button" id="btn-unlock" class="btn btn-secondary btn-sm">${escapeHtml(t("unlockBtn"))}</button>
+          <button type="button" id="btn-unfreeze" class="btn btn-secondary btn-sm" ${doc.frozen ? "" : "disabled"}>${escapeHtml(t("unfreezeBtn"))}</button>
+          <button type="button" id="btn-export-catalog" class="btn btn-secondary btn-sm" ${dash.initialized ? "" : "disabled"}>${escapeHtml(t("exportCatalogBtn"))}</button>
         </div>
-        ${auditBodyHtml}
       </section>
     </div>
-
-    <section class="panel">
-      <div class="panel-header">
-        <h2 class="panel-title">${escapeHtml(t("spacesOverview"))}</h2>
-      </div>
-      ${spacesHtml}
-    </section>
   </div>`;
 
   root.querySelector("#btn-init-office")?.addEventListener("click", handleInitOfficeDefault);
+  root.querySelector("#btn-goto-settings-fix")?.addEventListener("click", () => switchView("settings"));
+  root.querySelectorAll("[data-goto-settings]").forEach((btn) => {
+    btn.addEventListener("click", () => switchView("settings"));
+  });
+  root.querySelectorAll("[data-metric-nav]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const target = btn.getAttribute("data-metric-nav");
+      if (target === "memories") {
+        state.memLayer = "";
+        state.memEditing = false;
+        await switchView("memories");
+      } else if (target === "l0") {
+        state.memLayer = "L0";
+        state.memEditing = false;
+        await switchView("memories");
+      } else if (target === "l1") {
+        state.memLayer = "L1";
+        state.memEditing = false;
+        await switchView("memories");
+      } else if (target === "people") {
+        await switchView("people");
+      }
+    });
+  });
+
   root.querySelector("#btn-unlock")?.addEventListener("click", async () => {
     try {
       const res = await apiRequest("/api/ops/unlock", { method: "POST", body: { force: false } });
@@ -1905,6 +2548,7 @@ function renderDashboardView(root) {
   root.querySelectorAll("[data-open-space]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       state.memSpaceId = btn.getAttribute("data-open-space") || "";
+      state.memLayer = "";
       state.memSelectedId = "";
       state.memSelectedCard = null;
       state.memEditing = false;
@@ -1990,8 +2634,8 @@ function renderCardDetailOrEditor() {
     const peopleChips = (card.people || [])
       .map((pid) => {
         const hit = state.allPeopleCache.find((p) => p.id === pid);
-        const label = hit ? `${hit.name} (${pid})` : pid;
-        return `<button type="button" class="chip-btn" data-open-person="${escapeHtml(pid)}">${escapeHtml(label)}</button>`;
+        const label = hit ? hit.name : pid;
+        return `<button type="button" class="chip-btn" data-open-person="${escapeHtml(pid)}" title="${escapeHtml(pid)}">${escapeHtml(label)}</button>`;
       })
       .join("");
     const refChips = (card.same_space_refs || [])
@@ -2007,13 +2651,13 @@ function renderCardDetailOrEditor() {
       )
       .join("");
 
-    return `<div class="panel stack-md">
-      <div class="row-between">
+    return `<article class="detail-sheet">
+      <div class="detail-header-bar">
         <div class="row-wrap">
-          <span class="badge badge-accent">${escapeHtml(layerLabel(card.layer))}</span>
-          <span class="badge">${escapeHtml(card.status_summary)}</span>
+          <span class="badge badge-accent">${escapeHtml(layerLabel(card.layer, true))}</span>
+          <span class="badge">${escapeHtml(statusLabel(card.status_summary))}</span>
           ${visBadge}
-          ${card.has_private_blocks ? `<span class="badge badge-private">${escapeHtml(t("privateBlockBadge"))}</span>` : ""}
+          ${card.has_private_blocks ? `<span class="badge badge-private">${ICON_LOCK} ${escapeHtml(t("privateBlockBadge"))}</span>` : ""}
         </div>
         <div class="row-wrap">
           <button type="button" id="btn-card-edit" class="btn btn-secondary btn-sm">${escapeHtml(t("edit"))}</button>
@@ -2021,23 +2665,22 @@ function renderCardDetailOrEditor() {
         </div>
       </div>
 
-      <div>
-        <h2 class="panel-title">${escapeHtml(card.title)}</h2>
-        <div class="row-wrap small muted">
+      <div class="detail-title-block">
+        <h2 class="detail-title">${escapeHtml(card.title)}</h2>
+        <div class="detail-meta-line">
           <span class="mono">${escapeHtml(card.space_id)}/${escapeHtml(card.id)}</span>
           ${card.updated ? `<span>· ${escapeHtml(t("updatedAt"))} ${escapeHtml(card.updated)}</span>` : ""}
           ${card.business_fact_as_of ? `<span>· ${escapeHtml(t("factAsOf"))} ${escapeHtml(card.business_fact_as_of)}</span>` : ""}
           <span>· ${escapeHtml(t("versionLabel"))} <span class="mono">${escapeHtml(card.version)}</span></span>
         </div>
+        ${(card.tags || []).length || extraRows ? `<div class="row-wrap">${(card.tags || []).map((tg) => `<span class="badge">#${escapeHtml(tg)}</span>`).join("")}${extraRows}</div>` : ""}
       </div>
-
-      ${(card.tags || []).length ? `<div class="row-wrap">${card.tags.map((tg) => `<span class="badge">#${escapeHtml(tg)}</span>`).join("")}${extraRows}</div>` : extraRows ? `<div class="row-wrap">${extraRows}</div>` : ""}
 
       ${renderSafeMarkdown(card.body || "")}
 
-      ${peopleChips ? `<div class="stack-sm"><div class="small muted"><strong>${escapeHtml(t("linkedPeople"))}</strong></div><div class="row-wrap">${peopleChips}</div></div>` : ""}
-      ${refChips ? `<div class="stack-sm"><div class="small muted"><strong>${escapeHtml(t("sameSpaceRefs"))}</strong></div><div class="row-wrap">${refChips}</div></div>` : ""}
-    </div>`;
+      ${peopleChips ? `<div class="detail-section-divider"><div class="detail-section-label">${escapeHtml(t("linkedPeople"))}</div><div class="row-wrap">${peopleChips}</div></div>` : ""}
+      ${refChips ? `<div class="detail-section-divider"><div class="detail-section-label">${escapeHtml(t("sameSpaceRefs"))}</div><div class="row-wrap">${refChips}</div></div>` : ""}
+    </article>`;
   }
 
   const d = state.memDraft;
@@ -2077,12 +2720,12 @@ function renderCardDetailOrEditor() {
       ? cachedOptions.concat(uncachedOptions).join("")
       : `<span class="small muted">${escapeHtml(t("noPeopleYet"))}</span>`;
 
-  return `<form id="card-editor-form" class="panel stack-md">
-    <div class="row-between">
+  return `<form id="card-editor-form" class="detail-sheet">
+    <div class="detail-header-bar">
       <h2 class="panel-title">${escapeHtml(isCreate ? t("newCard") : t("edit"))}</h2>
       <div class="row-wrap">
         <button type="button" id="btn-card-cancel" class="btn btn-secondary btn-sm">${escapeHtml(t("cancel"))}</button>
-        <button type="submit" id="btn-card-save" class="btn btn-primary btn-sm">${escapeHtml(t("save"))}</button>
+        <button type="submit" id="btn-card-save" class="btn btn-primary btn-sm" title="Ctrl/Cmd + S">${escapeHtml(t("save"))}</button>
       </div>
     </div>
 
@@ -2097,9 +2740,9 @@ function renderCardDetailOrEditor() {
       <div class="field">
         <label for="card-layer">${escapeHtml(t("categoryLabel"))}</label>
         <select id="card-layer" class="select" ${isCreate ? "" : "disabled"}>
-          <option value="L0" ${d.layer === "L0" ? "selected" : ""}>${escapeHtml(t("layerL0"))}</option>
-          <option value="L1" ${d.layer === "L1" ? "selected" : ""}>${escapeHtml(t("layerL1"))}</option>
-          <option value="L2" ${d.layer === "L2" ? "selected" : ""}>${escapeHtml(t("layerL2"))}</option>
+          <option value="L0" ${d.layer === "L0" ? "selected" : ""}>${escapeHtml(t("layerL0Full"))}</option>
+          <option value="L1" ${d.layer === "L1" ? "selected" : ""}>${escapeHtml(t("layerL1Full"))}</option>
+          <option value="L2" ${d.layer === "L2" ? "selected" : ""}>${escapeHtml(t("layerL2Full"))}</option>
         </select>
       </div>
 
@@ -2157,7 +2800,7 @@ function renderCardDetailOrEditor() {
     <div class="field">
       <div class="row-between">
         <label for="card-body">${escapeHtml(t("bodyLabel"))}</label>
-        <button type="button" id="btn-card-mark-private" class="btn btn-secondary btn-xs">${escapeHtml(t("markPrivateBtn"))}</button>
+        <button type="button" id="btn-card-mark-private" class="btn btn-secondary btn-xs">${ICON_LOCK} ${escapeHtml(t("markPrivateBtn"))}</button>
       </div>
       <textarea id="card-body" class="textarea">${escapeHtml(d.body)}</textarea>
     </div>
@@ -2191,27 +2834,28 @@ function renderMemoriesView(root) {
   const spaceOpts = spaces
     .map(
       (sp) =>
-        `<option value="${escapeHtml(sp.space_id)}" ${sp.space_id === state.memSpaceId ? "selected" : ""}>${escapeHtml(sp.space_id)} (${escapeHtml(sp.read_only ? t("readonlyTag") : t("writableTag"))})</option>`
+        `<option value="${escapeHtml(sp.space_id)}" ${sp.space_id === state.memSpaceId ? "selected" : ""}>${escapeHtml(sp.space_id)} · ${escapeHtml(sp.read_only ? t("readonlyTag") : t("writableTag"))}</option>`
     )
     .join("");
 
   const listHtml = state.memItems.length
     ? state.memItems
-        .map(
-          (item) => `<button type="button" class="list-item ${item.id === state.memSelectedId && !state.memEditing ? "is-selected" : ""}" data-select-card="${escapeHtml(item.id)}">
-            <div class="row-between">
-              <span class="badge">${escapeHtml(layerLabel(item.layer))}</span>
-              <span class="small muted">${escapeHtml(item.updated || "")}</span>
+        .map((item) => {
+          const cleanSnippet = cleanSnippetForList(item.snippet || "");
+          return `<button type="button" class="list-item ${item.id === state.memSelectedId && !state.memEditing ? "is-selected" : ""}" data-select-card="${escapeHtml(item.id)}">
+            <div class="list-item-meta">
+              <span class="badge ${item.layer === "L0" ? "badge-accent" : ""}">${escapeHtml(layerLabel(item.layer))}</span>
+              <span>${escapeHtml(item.updated || "")}</span>
             </div>
             <div class="list-item-title">${escapeHtml(item.title || t("untitled"))}</div>
-            <div class="list-item-snippet">${escapeHtml(item.snippet || "")}</div>
-            <div class="row-wrap">
+            ${cleanSnippet ? `<div class="list-item-snippet">${escapeHtml(cleanSnippet)}</div>` : ""}
+            <div class="list-item-foot">
               <span class="badge ${item.visibility === "shareable" ? "badge-ok" : "badge-private"}">${escapeHtml(item.visibility === "shareable" ? t("visShareable") : t("visPrivate"))}</span>
               ${item.has_private_blocks ? `<span class="badge badge-private">${escapeHtml(t("privateBlockBadge"))}</span>` : ""}
-              ${!item.is_active ? `<span class="badge">${escapeHtml(item.status_summary)}</span>` : ""}
+              ${!item.is_active ? `<span class="badge">${escapeHtml(statusLabel(item.status_summary))}</span>` : ""}
             </div>
-          </button>`
-        )
+          </button>`;
+        })
         .join("")
     : `<div class="list-empty">${escapeHtml(t("empty"))}</div>`;
 
@@ -2220,9 +2864,9 @@ function renderMemoriesView(root) {
       <div class="list-controls">
         <div class="row-between">
           <select id="mem-space-select" class="select">${spaceOpts}</select>
-          <button type="button" id="btn-mem-new" class="btn btn-primary btn-sm">${escapeHtml(t("newCard"))}</button>
+          <button type="button" id="btn-mem-new" class="btn btn-primary btn-sm">${ICON_PLUS}<span>${escapeHtml(t("newCard"))}</span></button>
         </div>
-        <div class="tab-bar">
+        <div class="tab-bar tab-bar-full">
           ${[
             ["", t("layerAll")],
             ["L0", t("layerL0")],
@@ -2235,14 +2879,17 @@ function renderMemoriesView(root) {
             )
             .join("")}
         </div>
-        <div class="input-with-btn">
+        <div class="search-box">
+          <span class="search-box-icon">${ICON_SEARCH}</span>
           <input id="mem-search-input" type="search" class="input" placeholder="${escapeHtml(t("searchPlaceholder"))}" value="${escapeHtml(state.memQuery)}">
         </div>
-        <label class="checkbox-row small">
-          <input id="mem-include-inactive" type="checkbox" ${state.memIncludeInactive ? "checked" : ""}>
-          <span>${escapeHtml(t("includeInactive"))} (${escapeHtml(t("totalPrefix"))}${state.memTotal}${escapeHtml(t("totalSuffix"))})</span>
-        </label>
-        ${hasRedacted ? `<div class="small muted">${escapeHtml(t("privateSearchHint"))}</div>` : ""}
+        <div class="list-meta-bar">
+          <label class="checkbox-row small">
+            <input id="mem-include-inactive" type="checkbox" ${state.memIncludeInactive ? "checked" : ""}>
+            <span>${escapeHtml(t("includeInactive"))} · <span class="tabular">${escapeHtml(t("totalPrefix"))}${state.memTotal}${escapeHtml(t("totalSuffix"))}</span></span>
+          </label>
+          ${hasRedacted ? `<span class="privacy-pill-hint" title="${escapeHtml(t("privateSearchHint"))}">${ICON_SHIELD}<span>${escapeHtml(t("privacyBadgeLabel"))}</span></span>` : ""}
+        </div>
       </div>
       <div class="list-scroll">${listHtml}</div>
     </section>
@@ -2258,6 +2905,7 @@ function renderMemoriesView(root) {
     state.memEditing = false;
     state.memEditorError = null;
     await loadMemoriesList();
+    await autoSelectFirstMemoryIfNeeded();
     renderMemoriesView(root);
   });
   root.querySelectorAll("[data-mem-layer]").forEach((btn) => {
@@ -2265,6 +2913,7 @@ function renderMemoriesView(root) {
       clearSearchTimers("memories");
       state.memLayer = btn.getAttribute("data-mem-layer") || "";
       await loadMemoriesList();
+      await autoSelectFirstMemoryIfNeeded();
       renderMemoriesView(root);
     });
   });
@@ -2294,6 +2943,7 @@ function renderMemoriesView(root) {
     clearSearchTimers("memories");
     state.memIncludeInactive = e.target.checked;
     await loadMemoriesList();
+    await autoSelectFirstMemoryIfNeeded();
     renderMemoriesView(root);
   });
   root.querySelector("#btn-mem-new")?.addEventListener("click", () => {
@@ -2355,6 +3005,7 @@ function bindCardDetailEvents(root) {
           state.memSelectedId = "";
           state.memSelectedCard = null;
           await Promise.all([loadDashboard(), loadMemoriesList()]);
+          await autoSelectFirstMemoryIfNeeded();
           renderMemoriesView(root);
           if (res.trash_file) {
             showToast(t("deleted"), "ok", {
@@ -2367,6 +3018,7 @@ function bindCardDetailEvents(root) {
                   });
                   showToast(t("restored"), "ok");
                   await Promise.all([loadDashboard(), loadMemoriesList()]);
+                  await autoSelectFirstMemoryIfNeeded();
                   if (state.view === "memories") renderMemoriesView(root);
                 } catch (restoreErr) {
                   showToast(restoreErr.message, "error");
@@ -2606,14 +3258,14 @@ function renderPersonDetailOrEditor() {
           : t("peopleInactive");
     const relatedCards = p.related_cards || [];
     const relatedCardsHtml = relatedCards.length
-      ? `<div class="stack-sm">${relatedCards
+      ? `<div class="hairline-list">${relatedCards
           .map((rc) => {
             const rawId = String(rc.id || "");
             const cardId = rawId.includes("/") ? rawId.split("/").slice(1).join("/") : rawId;
             const spaceId = rc.space_id || (rawId.includes("/") ? rawId.split("/")[0] : "");
             return `<button type="button" class="audit-item" data-backlink-space="${escapeHtml(spaceId)}" data-backlink-card="${escapeHtml(cardId)}">
-              <span><strong>${escapeHtml(rc.title || cardId)}</strong></span>
-              <span class="audit-item-meta">${escapeHtml(spaceId)} · ${escapeHtml(layerLabel(rc.layer))} · ${escapeHtml(rc.updated || "")}</span>
+              <span class="audit-item-title"><strong>${escapeHtml(rc.title || cardId)}</strong></span>
+              <span class="audit-item-meta"><span>${escapeHtml(spaceId)} · ${escapeHtml(layerLabel(rc.layer))} · ${escapeHtml(rc.updated || "")}</span><span class="audit-item-arrow">${ICON_ARROW_RIGHT}</span></span>
             </button>`;
           })
           .join("")}</div>`
@@ -2622,13 +3274,13 @@ function renderPersonDetailOrEditor() {
     const relatedPeopleChips = (p.related_people || [])
       .map((pid) => {
         const hit = state.allPeopleCache.find((item) => item.id === pid);
-        const label = hit ? `${hit.name} (${pid})` : pid;
-        return `<button type="button" class="chip-btn" data-open-person="${escapeHtml(pid)}">${escapeHtml(label)}</button>`;
+        const label = hit ? hit.name : pid;
+        return `<button type="button" class="chip-btn" data-open-person="${escapeHtml(pid)}" title="${escapeHtml(pid)}">${escapeHtml(label)}</button>`;
       })
       .join("");
 
-    return `<div class="panel stack-md">
-      <div class="row-between">
+    return `<article class="detail-sheet">
+      <div class="detail-header-bar">
         <div class="row-wrap">
           <span class="badge ${statusBadge}">${escapeHtml(statusText)}</span>
           <span class="badge ${p.visibility === "shareable" ? "badge-ok" : "badge-private"}">${escapeHtml(p.visibility === "shareable" ? t("visShareable") : t("visPrivate"))}</span>
@@ -2639,19 +3291,22 @@ function renderPersonDetailOrEditor() {
         </div>
       </div>
 
-      <div>
-        <h2 class="panel-title">${escapeHtml(p.name)}</h2>
-        <div class="row-wrap small muted">
-          <span class="mono">${escapeHtml(p.id)}</span>
-          ${p.org ? `<span>· ${escapeHtml(p.org)}</span>` : ""}
-          ${p.role ? `<span>· ${escapeHtml(p.role)}</span>` : ""}
-          ${p.relationship ? `<span>· ${escapeHtml(p.relationship)}</span>` : ""}
-          ${p.disambiguation ? `<span>· ${escapeHtml(p.disambiguation)}</span>` : ""}
-        </div>
-        <div class="row-wrap small muted">
-          ${p.identity_verified_as_of ? `<span>${escapeHtml(t("personVerifiedAsOf"))}: ${escapeHtml(p.identity_verified_as_of)}</span>` : ""}
-          ${p.last_contact_at ? `<span>· ${escapeHtml(t("personLastContact"))}: ${escapeHtml(p.last_contact_at)}</span>` : ""}
-          ${p.updated ? `<span>· ${escapeHtml(t("updatedAt"))} ${escapeHtml(p.updated)}</span>` : ""}
+      <div class="detail-person-hero">
+        <div class="avatar avatar-lg ${personAvatarTone(p.id || p.name)}" aria-hidden="true">${escapeHtml(personInitials(p.name))}</div>
+        <div class="detail-title-block">
+          <h2 class="detail-title">${escapeHtml(p.name)}</h2>
+          <div class="detail-meta-line">
+            <span class="mono">${escapeHtml(p.id)}</span>
+            ${p.org ? `<span>· ${escapeHtml(p.org)}</span>` : ""}
+            ${p.role ? `<span>· ${escapeHtml(p.role)}</span>` : ""}
+            ${p.relationship ? `<span>· ${escapeHtml(p.relationship)}</span>` : ""}
+            ${p.disambiguation ? `<span>· ${escapeHtml(p.disambiguation)}</span>` : ""}
+          </div>
+          ${p.identity_verified_as_of || p.last_contact_at || p.updated ? `<div class="detail-meta-line">
+            ${p.identity_verified_as_of ? `<span>${escapeHtml(t("personVerifiedAsOf"))}: ${escapeHtml(p.identity_verified_as_of)}</span>` : ""}
+            ${p.last_contact_at ? `<span>· ${escapeHtml(t("personLastContact"))}: ${escapeHtml(p.last_contact_at)}</span>` : ""}
+            ${p.updated ? `<span>· ${escapeHtml(t("updatedAt"))} ${escapeHtml(p.updated)}</span>` : ""}
+          </div>` : ""}
         </div>
       </div>
 
@@ -2659,23 +3314,23 @@ function renderPersonDetailOrEditor() {
 
       ${renderSafeMarkdown(p.body || p.content || "")}
 
-      <div class="stack-sm">
-        <div class="small muted"><strong>${escapeHtml(t("relatedCardsTitle"))}</strong></div>
-        <div class="audit-group">${relatedCardsHtml}</div>
+      <div class="detail-section-divider">
+        <div class="detail-section-label">${escapeHtml(t("relatedCardsTitle"))}</div>
+        ${relatedCards.length ? `<div class="backlink-list">${relatedCardsHtml}</div>` : relatedCardsHtml}
       </div>
 
-      ${relatedPeopleChips ? `<div class="stack-sm"><div class="small muted"><strong>${escapeHtml(t("relatedPeopleTitle"))}</strong></div><div class="row-wrap">${relatedPeopleChips}</div></div>` : ""}
-    </div>`;
+      ${relatedPeopleChips ? `<div class="detail-section-divider"><div class="detail-section-label">${escapeHtml(t("relatedPeopleTitle"))}</div><div class="row-wrap">${relatedPeopleChips}</div></div>` : ""}
+    </article>`;
   }
 
   const d = state.peopleDraft;
   const isCreate = state.peopleEditMode === "create";
-  return `<form id="person-editor-form" class="panel stack-md">
-    <div class="row-between">
+  return `<form id="person-editor-form" class="detail-sheet">
+    <div class="detail-header-bar">
       <h2 class="panel-title">${escapeHtml(isCreate ? t("newPerson") : t("edit"))}</h2>
       <div class="row-wrap">
         <button type="button" id="btn-person-cancel" class="btn btn-secondary btn-sm">${escapeHtml(t("cancel"))}</button>
-        <button type="submit" id="btn-person-save" class="btn btn-primary btn-sm">${escapeHtml(t("save"))}</button>
+        <button type="submit" id="btn-person-save" class="btn btn-primary btn-sm" title="Ctrl/Cmd + S">${escapeHtml(t("save"))}</button>
       </div>
     </div>
 
@@ -2754,7 +3409,7 @@ function renderPersonDetailOrEditor() {
     <div class="field">
       <div class="row-between">
         <label for="person-body">${escapeHtml(t("bodyLabel"))}</label>
-        <button type="button" id="btn-person-mark-private" class="btn btn-secondary btn-xs">${escapeHtml(t("markPrivateBtn"))}</button>
+        <button type="button" id="btn-person-mark-private" class="btn btn-secondary btn-xs">${ICON_LOCK} ${escapeHtml(t("markPrivateBtn"))}</button>
       </div>
       <textarea id="person-body" class="textarea">${escapeHtml(d.body)}</textarea>
     </div>
@@ -2778,12 +3433,16 @@ function renderPeopleView(root) {
     ? state.peopleItems
         .map(
           (p) => `<button type="button" class="list-item ${p.id === state.peopleSelectedId && !state.peopleEditing ? "is-selected" : ""}" data-select-person="${escapeHtml(p.id)}">
-            <div class="row-between">
-              <span class="badge ${p.status === "verified" ? "badge-ok" : p.status === "unverified" ? "badge-warn" : ""}">${escapeHtml(p.status === "verified" ? t("peopleVerified") : p.status === "unverified" ? t("peopleUnverified") : t("peopleInactive"))}</span>
-              <span class="small muted mono">${escapeHtml(p.id)}</span>
+            <div class="person-row-wrap">
+              <div class="avatar ${personAvatarTone(p.id || p.name)}" aria-hidden="true">${escapeHtml(personInitials(p.name))}</div>
+              <div class="person-row-content">
+                <div class="row-between">
+                  <span class="list-item-title">${escapeHtml(p.name)}</span>
+                  <span class="badge ${p.status === "verified" ? "badge-ok" : p.status === "unverified" ? "badge-warn" : ""}">${escapeHtml(p.status === "verified" ? t("peopleVerified") : p.status === "unverified" ? t("peopleUnverified") : t("peopleInactive"))}</span>
+                </div>
+                <div class="list-item-snippet">${escapeHtml([p.org, p.role, p.disambiguation].filter(Boolean).join(" · ") || cleanSnippetForList(p.snippet || ""))}</div>
+              </div>
             </div>
-            <div class="list-item-title">${escapeHtml(p.name)}</div>
-            <div class="list-item-snippet">${escapeHtml([p.org, p.role, p.disambiguation].filter(Boolean).join(" · ") || p.snippet || "")}</div>
           </button>`
         )
         .join("")
@@ -2793,10 +3452,10 @@ function renderPeopleView(root) {
     <section class="list-pane">
       <div class="list-controls">
         <div class="row-between">
-          <span class="small muted">${escapeHtml(t("totalPrefix"))}${state.peopleTotal}${escapeHtml(t("totalSuffix"))}</span>
-          <button type="button" id="btn-person-new" class="btn btn-primary btn-sm">${escapeHtml(t("newPerson"))}</button>
+          <span class="small muted tabular">${escapeHtml(t("totalPrefix"))}${state.peopleTotal}${escapeHtml(t("totalSuffix"))}</span>
+          <button type="button" id="btn-person-new" class="btn btn-primary btn-sm">${ICON_PLUS}<span>${escapeHtml(t("newPerson"))}</span></button>
         </div>
-        <div class="tab-bar">
+        <div class="tab-bar tab-bar-full">
           ${[
             ["", t("peopleAll")],
             ["verified", t("peopleVerified")],
@@ -2809,7 +3468,10 @@ function renderPeopleView(root) {
             )
             .join("")}
         </div>
-        <input id="ppl-search-input" type="search" class="input" placeholder="${escapeHtml(t("peopleSearchPlaceholder"))}" value="${escapeHtml(state.peopleQuery)}">
+        <div class="search-box">
+          <span class="search-box-icon">${ICON_SEARCH}</span>
+          <input id="ppl-search-input" type="search" class="input" placeholder="${escapeHtml(t("peopleSearchPlaceholder"))}" value="${escapeHtml(state.peopleQuery)}">
+        </div>
       </div>
       <div class="list-scroll">${listHtml}</div>
     </section>
@@ -2822,6 +3484,7 @@ function renderPeopleView(root) {
       clearSearchTimers("people");
       state.peopleStatus = btn.getAttribute("data-ppl-status") || "";
       await loadPeopleList();
+      await autoSelectFirstPersonIfNeeded();
       renderPeopleView(root);
     });
   });
@@ -2908,6 +3571,7 @@ function bindPersonDetailEvents(root) {
           state.peopleSelectedId = "";
           state.peopleSelectedCard = null;
           await Promise.all([loadDashboard(), loadPeopleList()]);
+          await autoSelectFirstPersonIfNeeded();
           renderPeopleView(root);
           if (res.trash_file) {
             showToast(t("deleted"), "ok", {
@@ -2920,6 +3584,7 @@ function bindPersonDetailEvents(root) {
                   });
                   showToast(t("restored"), "ok");
                   await Promise.all([loadDashboard(), loadPeopleList()]);
+                  await autoSelectFirstPersonIfNeeded();
                   if (state.view === "people") renderPeopleView(root);
                 } catch (restoreErr) {
                   showToast(restoreErr.message, "error");
@@ -3003,6 +3668,11 @@ function bindPersonDetailEvents(root) {
     setOpt("identity_verified_as_of", d.identity_verified_as_of, state.peopleSelectedCard?.identity_verified_as_of);
     setOpt("last_contact_at", d.last_contact_at, state.peopleSelectedCard?.last_contact_at);
 
+    const saveBtn = form.querySelector("#btn-person-save");
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.textContent = t("saving");
+    }
     try {
       state.peopleEditorError = null;
       if (isCreate) {
@@ -3046,6 +3716,11 @@ function bindPersonDetailEvents(root) {
       } else {
         state.peopleEditorError = err;
         renderPeopleView(root);
+      }
+    } finally {
+      if (saveBtn && saveBtn.isConnected) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = t("save");
       }
     }
   };
@@ -3098,8 +3773,8 @@ function renderDigestDetailOrEditor() {
   if (!state.digestEditing) {
     const d = state.digestSelectedCard;
     if (!d) return `<div class="panel list-empty">${escapeHtml(t("selectCardHint"))}</div>`;
-    return `<div class="panel stack-md">
-      <div class="row-between">
+    return `<article class="detail-sheet">
+      <div class="detail-header-bar">
         <div class="row-wrap">
           <span class="badge badge-accent">${escapeHtml(d.digest_kind === "periodic" ? t("digestPeriodic") : t("digestActive"))}</span>
           ${d.period ? `<span class="badge mono">${escapeHtml(d.period)}</span>` : ""}
@@ -3111,29 +3786,28 @@ function renderDigestDetailOrEditor() {
         </div>
       </div>
 
-      <div>
-        <h2 class="panel-title">${escapeHtml(d.title)}</h2>
-        <div class="row-wrap small muted">
+      <div class="detail-title-block">
+        <h2 class="detail-title">${escapeHtml(d.title)}</h2>
+        <div class="detail-meta-line">
           <span class="mono">${escapeHtml(d.id)}</span>
           ${d.updated ? `<span>· ${escapeHtml(t("updatedAt"))} ${escapeHtml(d.updated)}</span>` : ""}
           ${d.business_fact_as_of ? `<span>· ${escapeHtml(t("factAsOf"))} ${escapeHtml(d.business_fact_as_of)}</span>` : ""}
         </div>
+        ${(d.covered_spaces || []).length || (d.tags || []).length ? `<div class="row-wrap">${(d.covered_spaces || []).map((s) => `<span class="badge mono">${escapeHtml(s)}</span>`).join("")}${(d.tags || []).map((tg) => `<span class="badge">#${escapeHtml(tg)}</span>`).join("")}</div>` : ""}
       </div>
 
-      ${(d.covered_spaces || []).length || (d.tags || []).length ? `<div class="row-wrap">${(d.covered_spaces || []).map((s) => `<span class="badge mono">${escapeHtml(s)}</span>`).join("")}${(d.tags || []).map((tg) => `<span class="badge">#${escapeHtml(tg)}</span>`).join("")}</div>` : ""}
-
       ${renderSafeMarkdown(d.body || d.content || "")}
-    </div>`;
+    </article>`;
   }
 
   const dr = state.digestDraft;
   const isCreate = state.digestEditMode === "create";
-  return `<form id="digest-editor-form" class="panel stack-md">
-    <div class="row-between">
+  return `<form id="digest-editor-form" class="detail-sheet">
+    <div class="detail-header-bar">
       <h2 class="panel-title">${escapeHtml(isCreate ? t("newDigest") : t("edit"))}</h2>
       <div class="row-wrap">
         <button type="button" id="btn-digest-cancel" class="btn btn-secondary btn-sm">${escapeHtml(t("cancel"))}</button>
-        <button type="submit" id="btn-digest-save" class="btn btn-primary btn-sm">${escapeHtml(t("save"))}</button>
+        <button type="submit" id="btn-digest-save" class="btn btn-primary btn-sm" title="Ctrl/Cmd + S">${escapeHtml(t("save"))}</button>
       </div>
     </div>
 
@@ -3186,7 +3860,7 @@ function renderDigestDetailOrEditor() {
     <div class="field">
       <div class="row-between">
         <label for="digest-body">${escapeHtml(t("bodyLabel"))}</label>
-        <button type="button" id="btn-digest-mark-private" class="btn btn-secondary btn-xs">${escapeHtml(t("markPrivateBtn"))}</button>
+        <button type="button" id="btn-digest-mark-private" class="btn btn-secondary btn-xs">${ICON_LOCK} ${escapeHtml(t("markPrivateBtn"))}</button>
       </div>
       <textarea id="digest-body" class="textarea">${escapeHtml(dr.body)}</textarea>
     </div>
@@ -3195,11 +3869,11 @@ function renderDigestDetailOrEditor() {
 
 function renderProfileItems(items) {
   if (!items || !items.length) return `<div class="muted small">${escapeHtml(t("empty"))}</div>`;
-  return `<div class="stack-sm">${items
+  return `<div class="hairline-list">${items
     .map(
-      (item) => `<div class="profile-item">
-        <div>${escapeHtml(item.text)}</div>
-        <div class="row-wrap">
+      (item) => `<div class="profile-row">
+        <div class="profile-row-text">${escapeHtml(item.text)}</div>
+        ${(item.sources || []).length ? `<div class="row-wrap">
           ${(item.sources || [])
             .map(
               (src) => `<button type="button" class="chip-btn" data-prof-space="${escapeHtml(src.space_id)}" data-prof-card="${escapeHtml(src.card_id)}">
@@ -3208,28 +3882,30 @@ function renderProfileItems(items) {
               </button>`
             )
             .join("")}
-        </div>
+        </div>` : ""}
       </div>`
     )
     .join("")}</div>`;
 }
 
 function renderDigestView(root) {
-  const topTabs = `<div class="tab-bar">
-    <button type="button" class="tab-btn ${state.digestTab === "digests" ? "is-active" : ""}" data-digest-tab="digests">${escapeHtml(t("digestTabList"))}</button>
-    <button type="button" class="tab-btn ${state.digestTab === "profile" ? "is-active" : ""}" data-digest-tab="profile">${escapeHtml(t("digestTabProfile"))}</button>
+  const topTabs = `<div class="row-between">
+    <div class="tab-bar">
+      <button type="button" class="tab-btn ${state.digestTab === "digests" ? "is-active" : ""}" data-digest-tab="digests">${escapeHtml(t("digestTabList"))}</button>
+      <button type="button" class="tab-btn ${state.digestTab === "profile" ? "is-active" : ""}" data-digest-tab="profile">${escapeHtml(t("digestTabProfile"))}</button>
+    </div>
   </div>`;
 
   if (state.digestTab === "profile") {
     const prof = state.profileData;
     const bodyHtml = !prof || !prof.exists
-      ? `<div class="panel muted">${escapeHtml(t("profileMissing"))}</div>`
+      ? `<div class="panel list-empty">${escapeHtml(t("profileMissing"))}</div>`
       : `<div class="stack-lg">
-          <div class="panel">
-            <div class="panel-header">
+          <div class="panel stack-md">
+            <div class="row-between">
               <div>
                 <h2 class="panel-title">${escapeHtml(prof.title || t("digestTabProfile"))}</h2>
-                <div class="panel-subtitle">${prof.updated ? `${escapeHtml(t("updatedAt"))} ${escapeHtml(prof.updated)} · ` : ""}${escapeHtml(t("versionLabel"))} <span class="mono">${escapeHtml(prof.version || "-")}</span></div>
+                <div class="panel-subtitle tabular">${prof.updated ? `${escapeHtml(t("updatedAt"))} ${escapeHtml(prof.updated)} · ` : ""}${escapeHtml(t("versionLabel"))} <span class="mono">${escapeHtml(prof.version || "-")}</span></div>
               </div>
               <span class="badge">${escapeHtml(t("readonlyTag"))}</span>
             </div>
@@ -3237,12 +3913,12 @@ function renderDigestView(root) {
           </div>
 
           <section class="panel stack-sm">
-            <h3 class="panel-title">${escapeHtml(t("profileActiveTitle"))} (${(prof.active_items || []).length})</h3>
+            <h3 class="panel-title">${escapeHtml(t("profileActiveTitle"))} <span class="muted tabular">(${(prof.active_items || []).length})</span></h3>
             ${renderProfileItems(prof.active_items)}
           </section>
 
           <section class="panel stack-sm">
-            <h3 class="panel-title">${escapeHtml(t("profilePendingTitle"))} (${(prof.pending_items || []).length})</h3>
+            <h3 class="panel-title">${escapeHtml(t("profilePendingTitle"))} <span class="muted tabular">(${(prof.pending_items || []).length})</span></h3>
             ${renderProfileItems(prof.pending_items)}
           </section>
         </div>`;
@@ -3287,16 +3963,17 @@ function renderDigestView(root) {
 
   const listHtml = state.digestItems.length
     ? state.digestItems
-        .map(
-          (item) => `<button type="button" class="list-item ${item.id === state.digestSelectedId && !state.digestEditing ? "is-selected" : ""}" data-select-digest="${escapeHtml(item.id)}">
-            <div class="row-between">
+        .map((item) => {
+          const cleanSnippet = cleanSnippetForList(item.snippet || "");
+          return `<button type="button" class="list-item ${item.id === state.digestSelectedId && !state.digestEditing ? "is-selected" : ""}" data-select-digest="${escapeHtml(item.id)}">
+            <div class="list-item-meta">
               <span class="badge ${item.digest_kind === "active" ? "badge-accent" : ""}">${escapeHtml(item.digest_kind === "periodic" ? t("digestPeriodic") : t("digestActive"))}</span>
-              <span class="small muted">${escapeHtml(item.period || item.updated || "")}</span>
+              <span>${escapeHtml(item.period || item.updated || "")}</span>
             </div>
             <div class="list-item-title">${escapeHtml(item.title)}</div>
-            <div class="list-item-snippet">${escapeHtml(item.snippet || "")}</div>
-          </button>`
-        )
+            ${cleanSnippet ? `<div class="list-item-snippet">${escapeHtml(cleanSnippet)}</div>` : ""}
+          </button>`;
+        })
         .join("")
     : `<div class="list-empty">${escapeHtml(t("empty"))}</div>`;
 
@@ -3306,10 +3983,10 @@ function renderDigestView(root) {
       <section class="list-pane">
         <div class="list-controls">
           <div class="row-between">
-            <span class="small muted">${escapeHtml(t("totalPrefix"))}${state.digestTotal}${escapeHtml(t("totalSuffix"))}</span>
-            <button type="button" id="btn-digest-new" class="btn btn-primary btn-sm">${escapeHtml(t("newDigest"))}</button>
+            <span class="small muted tabular">${escapeHtml(t("totalPrefix"))}${state.digestTotal}${escapeHtml(t("totalSuffix"))}</span>
+            <button type="button" id="btn-digest-new" class="btn btn-primary btn-sm">${ICON_PLUS}<span>${escapeHtml(t("newDigest"))}</span></button>
           </div>
-          <div class="tab-bar">
+          <div class="tab-bar tab-bar-full">
             ${[
               ["", t("digestAll")],
               ["active", t("digestActive")],
@@ -3321,7 +3998,10 @@ function renderDigestView(root) {
               )
               .join("")}
           </div>
-          <input id="dg-search-input" type="search" class="input" placeholder="${escapeHtml(t("digestSearchPlaceholder"))}" value="${escapeHtml(state.digestQuery)}">
+          <div class="search-box">
+            <span class="search-box-icon">${ICON_SEARCH}</span>
+            <input id="dg-search-input" type="search" class="input" placeholder="${escapeHtml(t("digestSearchPlaceholder"))}" value="${escapeHtml(state.digestQuery)}">
+          </div>
         </div>
         <div class="list-scroll">${listHtml}</div>
       </section>
@@ -3342,6 +4022,7 @@ function renderDigestView(root) {
       clearSearchTimers("digest");
       state.digestKind = btn.getAttribute("data-dg-kind") || "";
       await loadDigestsList();
+      await autoSelectFirstDigestIfNeeded();
       renderDigestView(root);
     });
   });
@@ -3428,6 +4109,7 @@ function bindDigestDetailEvents(root) {
           state.digestSelectedId = "";
           state.digestSelectedCard = null;
           await Promise.all([loadDashboard(), loadDigestsList()]);
+          await autoSelectFirstDigestIfNeeded();
           renderDigestView(root);
           if (res.trash_file) {
             showToast(t("deleted"), "ok", {
@@ -3440,6 +4122,7 @@ function bindDigestDetailEvents(root) {
                   });
                   showToast(t("restored"), "ok");
                   await Promise.all([loadDashboard(), loadDigestsList()]);
+                  await autoSelectFirstDigestIfNeeded();
                   if (state.view === "digest") renderDigestView(root);
                 } catch (restoreErr) {
                   showToast(restoreErr.message, "error");
@@ -3504,6 +4187,11 @@ function bindDigestDetailEvents(root) {
     if (dr.business_fact_as_of.trim()) changes.business_fact_as_of = dr.business_fact_as_of.trim();
     else if (!isCreate && state.digestSelectedCard?.business_fact_as_of) changes.business_fact_as_of = null;
 
+    const saveBtn = form.querySelector("#btn-digest-save");
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.textContent = t("saving");
+    }
     try {
       state.digestEditorError = null;
       if (isCreate) {
@@ -3547,6 +4235,11 @@ function bindDigestDetailEvents(root) {
       } else {
         state.digestEditorError = err;
         renderDigestView(root);
+      }
+    } finally {
+      if (saveBtn && saveBtn.isConnected) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = t("save");
       }
     }
   };
@@ -3704,12 +4397,19 @@ async function restoreTrashItem(filename, force = false, root = null) {
   }
 }
 
+function updateSettingsDirtyIndicator(root) {
+  const dirtyEl = root.querySelector("#settings-dirty-pill");
+  if (!dirtyEl) return;
+  dirtyEl.hidden = !isSettingsDraftDirty();
+}
+
 function renderSettingsView(root) {
   const s = state.settings;
   if (!s) {
-    root.innerHTML = `<div class="panel muted">${escapeHtml(t("loading"))}</div>`;
+    root.innerHTML = renderDashboardSkeleton();
     return;
   }
+  const d = state.settingsDraft;
   const tier1 = s.tier1_clients || ["workbuddy", "antigravity", "codex"];
   const legacyClients = (s.all_clients || ["claude-code", "cursor", "claude-desktop", "generic"]).filter(
     (c) => !tier1.includes(c)
@@ -3744,22 +4444,24 @@ function renderSettingsView(root) {
   const spacesAiHtml = spaces
     .map((sp) => {
       const boundWs = workspaces.filter((w) => w.space_id === sp.space_id);
+      const spReadOnly = d ? d.space_read_only[sp.space_id] : sp.read_only;
       const wsRows = boundWs
-        .map(
-          (w) => `<div class="ws-access-row">
-            <span class="mono small">${escapeHtml(w.workspace)}</span>
+        .map((w) => {
+          const acc = d ? d.workspace_people_access[w.workspace] || w.people_access : w.people_access;
+          return `<div class="ws-access-row">
+            <span class="mono small muted">${escapeHtml(w.workspace)}</span>
             <label class="row-wrap small">
               <span>${escapeHtml(t("settingsPeopleAccess"))}</span>
               <select class="select" data-ws-people-access="${escapeHtml(w.workspace)}">
-                <option value="none" ${w.people_access === "none" ? "selected" : ""}>${escapeHtml(t("accessNone"))}</option>
-                <option value="read_only" ${w.people_access === "read_only" ? "selected" : ""}>${escapeHtml(t("accessRO"))}</option>
-                <option value="read_write" ${w.people_access === "read_write" ? "selected" : ""}>${escapeHtml(t("accessRW"))}</option>
+                <option value="none" ${acc === "none" ? "selected" : ""}>${escapeHtml(t("accessNone"))}</option>
+                <option value="read_only" ${acc === "read_only" ? "selected" : ""}>${escapeHtml(t("accessRO"))}</option>
+                <option value="read_write" ${acc === "read_write" ? "selected" : ""}>${escapeHtml(t("accessRW"))}</option>
               </select>
             </label>
-          </div>`
-        )
+          </div>`;
+        })
         .join("");
-      return `<div class="space-setting-card">
+      return `<div class="setting-space-row">
         <div class="row-between">
           <div class="row-wrap">
             <strong class="mono">${escapeHtml(sp.space_id)}</strong>
@@ -3769,7 +4471,7 @@ function renderSettingsView(root) {
           <label class="row-wrap small">
             <span>${escapeHtml(t("settingsSpaceAi"))}</span>
             <span class="switch">
-              <input type="checkbox" data-space-ai="${escapeHtml(sp.space_id)}" ${sp.read_only ? "" : "checked"}>
+              <input type="checkbox" data-space-ai="${escapeHtml(sp.space_id)}" ${spReadOnly ? "" : "checked"}>
               <span class="switch-slider"></span>
             </span>
           </label>
@@ -3784,9 +4486,9 @@ function renderSettingsView(root) {
     ? `<div class="muted small">${escapeHtml(t("loading"))}</div>`
     : snippet.error
       ? `<div class="banner banner-danger"><div class="banner-desc">${escapeHtml(snippet.error)}</div></div>`
-      : `<div class="stack-sm">
+      : `<div class="connect-snippet-box">
           <div class="small"><strong>${escapeHtml(t("targetPathLabel"))}</strong>: <code class="mono">${escapeHtml(snippet.target_path_hint || "")}</code></div>
-          ${(snippet.instructions || []).length ? `<ul class="small muted">${snippet.instructions.map((step) => `<li>${escapeHtml(step)}</li>`).join("")}</ul>` : ""}
+          ${(snippet.instructions || []).length ? `<ol class="connect-steps small muted">${snippet.instructions.map((step) => `<li>${escapeHtml(step)}</li>`).join("")}</ol>` : ""}
           ${(snippet.security_notes || []).map((n) => `<div class="banner banner-warn"><div class="banner-desc small">${escapeHtml(n)}</div></div>`).join("")}
           <div class="row-between">
             <span class="small"><strong>${escapeHtml(t("snippetLabel"))}</strong></span>
@@ -3842,6 +4544,11 @@ function renderSettingsView(root) {
     : `<div class="muted small">${escapeHtml(t("backupsEmpty"))}</div>`;
 
   const isConfigInvalid = Boolean(s.initialized && s.config_valid === false);
+  const globalChecked = d ? !d.global_read_only : !s.global_read_only;
+  const peopleChecked = d ? !d.people_read_only : !s.people_read_only;
+  const digestChecked = d ? !d.digest_read_only : !s.digest_read_only;
+  const profileChecked = d ? !d.profile_read_only : !s.profile_read_only;
+  const dirty = isSettingsDraftDirty();
 
   root.innerHTML = `<div class="stack-lg">
     <section class="panel stack-md">
@@ -3850,7 +4557,10 @@ function renderSettingsView(root) {
           <h2 class="panel-title">${escapeHtml(t("settingsAiTitle"))}</h2>
           <p class="panel-subtitle">${escapeHtml(t("settingsAiSubtitle"))}</p>
         </div>
-        ${s.initialized && !isConfigInvalid ? `<button type="button" id="btn-save-settings" class="btn btn-primary btn-sm">${escapeHtml(t("settingsSaveBtn"))}</button>` : ""}
+        ${s.initialized && !isConfigInvalid ? `<div class="row-wrap">
+          <span id="settings-dirty-pill" class="dirty-pill" ${dirty ? "" : "hidden"}><span class="status-dot status-dot-warn"></span>${escapeHtml(t("unsavedChanges"))}</span>
+          <button type="button" id="btn-save-settings" class="btn btn-primary btn-sm">${escapeHtml(t("settingsSaveBtn"))}</button>
+        </div>` : ""}
       </div>
 
       ${
@@ -3865,16 +4575,16 @@ function renderSettingsView(root) {
               </div>
             </div>`
           : s.initialized
-            ? `<div class="stack-sm">
-                ${renderSwitchRow("set-global-ai", t("settingsGlobalAi"), t("settingsGlobalAiDesc"), !s.global_read_only)}
-                ${renderSwitchRow("set-people-ai", t("settingsPeopleAi"), t("settingsPeopleAiDesc"), !s.people_read_only)}
-                ${renderSwitchRow("set-digest-ai", t("settingsDigestAi"), t("settingsDigestAiDesc"), !s.digest_read_only)}
-                ${renderSwitchRow("set-profile-ai", t("settingsProfileAi"), t("settingsProfileAiDesc"), !s.profile_read_only)}
+            ? `<div class="hairline-list">
+                ${renderSwitchRow("set-global-ai", t("settingsGlobalAi"), t("settingsGlobalAiDesc"), globalChecked)}
+                ${renderSwitchRow("set-people-ai", t("settingsPeopleAi"), t("settingsPeopleAiDesc"), peopleChecked)}
+                ${renderSwitchRow("set-digest-ai", t("settingsDigestAi"), t("settingsDigestAiDesc"), digestChecked)}
+                ${renderSwitchRow("set-profile-ai", t("settingsProfileAi"), t("settingsProfileAiDesc"), profileChecked)}
               </div>
               ${missingWpHtml}
-              <div class="stack-sm">
-                <div class="small muted"><strong>${escapeHtml(t("settingsSpacesTitle"))}</strong></div>
-                ${spacesAiHtml || `<div class="muted small">${escapeHtml(t("noSpacesHint"))}</div>`}
+              <div class="detail-section-divider">
+                <div class="detail-section-label">${escapeHtml(t("settingsSpacesTitle"))}</div>
+                <div class="hairline-list">${spacesAiHtml || `<div class="muted small">${escapeHtml(t("noSpacesHint"))}</div>`}</div>
               </div>`
             : `<div class="banner banner-accent">
                 <div class="banner-content"><div class="banner-desc">${escapeHtml(t("noConfigSettingsHint"))}</div></div>
@@ -3895,7 +4605,7 @@ function renderSettingsView(root) {
         </div>
       </div>
 
-      <div class="row-between">
+      <div class="connect-toolbar">
         <div class="tab-bar">
           ${tier1
             .map(
@@ -3912,7 +4622,7 @@ function renderSettingsView(root) {
 
       ${
         state.connectMode === "office_rw" && spaces.length > 1
-          ? `<div class="field"><label for="connect-space-sel">${escapeHtml(t("restoreSpaceId"))}</label><select id="connect-space-sel" class="select">${spaces.map((sp) => `<option value="${escapeHtml(sp.space_id)}" ${sp.space_id === state.connectSpaceId ? "selected" : ""}>${escapeHtml(sp.space_id)}</option>`).join("")}</select></div>`
+          ? `<div class="field"><label for="connect-space-sel">${escapeHtml(t("restoreSpaceId"))}</label><select id="connect-space-sel" class="select select-compact">${spaces.map((sp) => `<option value="${escapeHtml(sp.space_id)}" ${sp.space_id === state.connectSpaceId ? "selected" : ""}>${escapeHtml(sp.space_id)}</option>`).join("")}</select></div>`
           : ""
       }
 
@@ -3934,12 +4644,18 @@ function renderSettingsView(root) {
     </section>
 
     <section class="panel stack-sm">
-      <h2 class="panel-title">${escapeHtml(t("trashTitle"))} (${state.trashItems.length})</h2>
+      <div class="row-between">
+        <h2 class="panel-title">${escapeHtml(t("trashTitle"))}</h2>
+        <span class="badge tabular">${state.trashItems.length}</span>
+      </div>
       ${trashRows}
     </section>
 
     <section class="panel stack-sm">
-      <h2 class="panel-title">${escapeHtml(t("backupsTitle"))} (${state.backupItems.length})</h2>
+      <div class="row-between">
+        <h2 class="panel-title">${escapeHtml(t("backupsTitle"))}</h2>
+        <span class="badge tabular">${state.backupItems.length}</span>
+      </div>
       ${backupRows}
     </section>
   </div>`;
@@ -3947,7 +4663,30 @@ function renderSettingsView(root) {
   root.querySelector("#btn-init-office-set")?.addEventListener("click", handleInitOfficeDefault);
   root.querySelector("#btn-connect-init-office")?.addEventListener("click", handleInitOfficeDefault);
 
-  root.querySelector("#btn-save-settings")?.addEventListener("click", async () => {
+  const syncSettingsDraft = () => {
+    if (!state.settingsDraft) return;
+    state.settingsDraft.global_read_only = !root.querySelector("#set-global-ai")?.checked;
+    state.settingsDraft.people_read_only = !root.querySelector("#set-people-ai")?.checked;
+    state.settingsDraft.digest_read_only = !root.querySelector("#set-digest-ai")?.checked;
+    state.settingsDraft.profile_read_only = !root.querySelector("#set-profile-ai")?.checked;
+    root.querySelectorAll("[data-space-ai]").forEach((el) => {
+      const sid = el.getAttribute("data-space-ai");
+      if (sid) state.settingsDraft.space_read_only[sid] = !el.checked;
+    });
+    root.querySelectorAll("[data-ws-people-access]").forEach((el) => {
+      const ws = el.getAttribute("data-ws-people-access");
+      if (ws) state.settingsDraft.workspace_people_access[ws] = el.value;
+    });
+    updateSettingsDirtyIndicator(root);
+  };
+
+  root.querySelectorAll("#set-global-ai, #set-people-ai, #set-digest-ai, #set-profile-ai, [data-space-ai], [data-ws-people-access]").forEach((el) => {
+    el.addEventListener("change", syncSettingsDraft);
+  });
+
+  root.querySelector("#btn-save-settings")?.addEventListener("click", async (e) => {
+    syncSettingsDraft();
+    const saveBtn = e.currentTarget;
     const spaceReadOnly = {};
     root.querySelectorAll("[data-space-ai]").forEach((el) => {
       const sid = el.getAttribute("data-space-ai");
@@ -3968,12 +4707,21 @@ function renderSettingsView(root) {
     if (Object.keys(workspacePeopleAccess).length) {
       payload.workspace_people_access = workspacePeopleAccess;
     }
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.textContent = t("saving");
+    }
     try {
       const res = await apiRequest("/api/settings", { method: "PUT", body: payload });
       showToast(`${t("settingsSaved")}: ${res.backup_file || ""}`, "ok");
       await refreshCurrentView();
     } catch (err) {
       showToast(err.message, "error");
+    } finally {
+      if (saveBtn && saveBtn.isConnected) {
+        saveBtn.disabled = false;
+        saveBtn.textContent = t("settingsSaveBtn");
+      }
     }
   });
 
@@ -3981,12 +4729,13 @@ function renderSettingsView(root) {
     btn.addEventListener("click", () => {
       const idx = Number(btn.getAttribute("data-copy-repair"));
       const item = missingWp[idx];
-      if (item?.repair_command) copyText(item.repair_command);
+      if (item?.repair_command) copyText(item.repair_command, btn);
     });
   });
 
   root.querySelectorAll("[data-connect-client]").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      syncSettingsDraft();
       state.connectClient = btn.getAttribute("data-connect-client") || "workbuddy";
       await loadConnectSnippet();
       renderSettingsView(root);
@@ -3994,18 +4743,20 @@ function renderSettingsView(root) {
   });
   root.querySelectorAll("[data-connect-mode]").forEach((btn) => {
     btn.addEventListener("click", async () => {
+      syncSettingsDraft();
       state.connectMode = btn.getAttribute("data-connect-mode") || "office_rw";
       await loadConnectSnippet();
       renderSettingsView(root);
     });
   });
   root.querySelector("#connect-space-sel")?.addEventListener("change", async (e) => {
+    syncSettingsDraft();
     state.connectSpaceId = e.target.value;
     await loadConnectSnippet();
     renderSettingsView(root);
   });
-  root.querySelector("#btn-copy-snippet")?.addEventListener("click", () => {
-    if (state.connectSnippet?.snippet) copyText(state.connectSnippet.snippet);
+  root.querySelector("#btn-copy-snippet")?.addEventListener("click", (e) => {
+    if (state.connectSnippet?.snippet) copyText(state.connectSnippet.snippet, e.currentTarget);
   });
   root.querySelector("#btn-create-shortcut")?.addEventListener("click", async () => {
     try {
@@ -4043,7 +4794,7 @@ function renderCurrentView() {
 }
 
 // ---------------------------------------------------------------------------
-// App Initialization
+// App Initialization & Global Keyboard Shortcuts
 // ---------------------------------------------------------------------------
 
 function initApp() {
@@ -4077,6 +4828,19 @@ function initApp() {
     });
   });
 
+  document.getElementById("btn-cmd-palette")?.addEventListener("click", () => {
+    if (state.cmdOpen) closeCommandPalette();
+    else openCommandPalette();
+  });
+  document.getElementById("cmd-palette-root")?.addEventListener("click", (e) => {
+    if (e.target && e.target.id === "cmd-palette-root") closeCommandPalette();
+  });
+  document.getElementById("cmd-palette-input")?.addEventListener("input", (e) => {
+    state.cmdQuery = e.target.value;
+    state.cmdIndex = 0;
+    renderCommandPaletteList();
+  });
+
   document.getElementById("btn-refresh")?.addEventListener("click", () => refreshCurrentView());
   document.getElementById("btn-theme")?.addEventListener("click", () => {
     const next = state.theme === "auto" ? "light" : state.theme === "light" ? "dark" : "auto";
@@ -4105,8 +4869,67 @@ function initApp() {
   document.getElementById("modal-root")?.addEventListener("click", (e) => {
     if (e.target && e.target.id === "modal-root") closeModal();
   });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") closeModal();
+
+  document.addEventListener("keydown", async (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      if (state.cmdOpen) closeCommandPalette();
+      else await openCommandPalette();
+      return;
+    }
+
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+      const activeForm =
+        document.getElementById("card-editor-form") ||
+        document.getElementById("person-editor-form") ||
+        document.getElementById("digest-editor-form");
+      if (activeForm) {
+        e.preventDefault();
+        if (typeof activeForm.requestSubmit === "function") {
+          activeForm.requestSubmit();
+        } else {
+          activeForm.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
+        }
+        return;
+      }
+    }
+
+    if (state.cmdOpen) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        closeCommandPalette();
+        return;
+      }
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        if (state.cmdItems.length) {
+          state.cmdIndex = (state.cmdIndex + 1) % state.cmdItems.length;
+          renderCommandPaletteList();
+        }
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        if (state.cmdItems.length) {
+          state.cmdIndex = (state.cmdIndex - 1 + state.cmdItems.length) % state.cmdItems.length;
+          renderCommandPaletteList();
+        }
+        return;
+      }
+      if (e.key === "Enter") {
+        const item = state.cmdItems[state.cmdIndex];
+        if (item && typeof item.run === "function") {
+          e.preventDefault();
+          closeCommandPalette();
+          await item.run();
+        }
+        return;
+      }
+    }
+
+    if (e.key === "Escape") {
+      closeModal();
+    }
   });
 
   window.addEventListener("pagehide", sendTabClose);

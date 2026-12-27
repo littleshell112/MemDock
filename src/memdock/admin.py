@@ -739,6 +739,11 @@ def restore_backup(
             )
         lock_path = mem_home / "private" / "locks" / "config.lock"
         with FileLock(lock_path):
+            if cfg_path.is_symlink():
+                raise MemDockError(
+                    ErrorCode.INVALID_ARGUMENT,
+                    "Refusing symlink config.toml target.",
+                )
             existed = cfg_path.exists()
             if existed and not force:
                 raise MemDockError(
@@ -758,17 +763,29 @@ def restore_backup(
                 _atomic_write_bytes(cfg_path, backup_bytes)
                 restored_cfg = load_config(mem_home)
             except Exception as exc:
-                with suppress(OSError):
+                rolled_back = False
+                try:
                     if existed and orig_bytes is not None:
                         _atomic_write_bytes(cfg_path, orig_bytes)
                     else:
                         cfg_path.unlink(missing_ok=True)
-                if isinstance(exc, MemDockError):
+                    rolled_back = True
+                except OSError:
+                    rolled_back = False
+                if rolled_back and isinstance(exc, MemDockError):
                     raise
-                raise MemDockError(
-                    ErrorCode.GUARD_FAILED,
-                    f"Restored config backup failed verification and was rolled back: {type(exc).__name__}.",
-                ) from exc
+                if rolled_back:
+                    msg = (
+                        f"Restored config backup failed verification and was rolled back: "
+                        f"{type(exc).__name__}."
+                    )
+                else:
+                    msg = (
+                        f"Restored config backup failed verification and rollback FAILED: "
+                        f"{type(exc).__name__}. Restore manually from "
+                        f"{pre_restore_backup or backup_path.name}."
+                    )
+                raise MemDockError(ErrorCode.GUARD_FAILED, msg) from exc
 
         return {
             "status": "restored",

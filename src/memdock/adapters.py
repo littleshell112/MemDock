@@ -2034,7 +2034,7 @@ def inspect_binding_write_policy(
     )
     if "invalid_mcp_args" in arg_issues:
         return unchecked
-    has_wp = bool(mcp_write_policy and mcp_write_policy.strip())
+    has_wp = bool(mcp_write_policy and mcp_write_policy in _VALID_WRITE_POLICIES)
     return {
         "client": eff_client,
         "checked": True,

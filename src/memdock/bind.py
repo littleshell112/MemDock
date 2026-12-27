@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import sys
 import tempfile
 import tomllib
@@ -56,6 +57,11 @@ _VALID_GLOBAL_SNIPPET_MODES = ("office_rw", "hub_ro")
 _DEFAULT_OFFICE_SPACE_ID = "office"
 _STANDARD_SPACE_DIRS = ("L0", "L1", "L2")
 _ATTACHABLE_CLIENTS = frozenset({"antigravity", "codex", "workbuddy", "claude-code", "cursor"})
+_WINDOWS_SHELL_META_CHARS = frozenset(" \t\r\n\"'`$&|;()<>%^*!?[]{}~\\:")
+_GLOBAL_READ_ONLY_REPAIR_WARNING = (
+    "Top-level read_only=true is currently active; running this repair command "
+    "with --read-only false will also set top-level read_only=false."
+)
 _HOOK_MATCHER = "call_mcp_tool|mem_index|mem_read|mem_write|.*mem_(index|read|write)"
 _DEFAULT_HOOK_TIMEOUT = 10
 
@@ -969,6 +975,11 @@ def bind_hub_workspace(
     config_bootstrapped = False
     with FileLock(_config_lock_path(mem_home_canon)):
         if not cfg_path.is_file():
+            if eff_allowed != ["*"]:
+                raise MemDockError(
+                    ErrorCode.SPACE_UNBOUND,
+                    "Explicit allowed_spaces cannot be validated when config.toml does not exist.",
+                )
             _bootstrap_minimal_hub_config(
                 mem_home_canon,
                 people_read_only=people_read_only,
@@ -976,17 +987,16 @@ def bind_hub_workspace(
             )
             config_bootstrapped = True
         else:
-            if not config_existed:
-                cfg = load_config(mem_home_canon)
-                for b in cfg.bindings:
-                    if canonical_key(b.workspace) == ws_key:
-                        raise MemDockError(
-                            ErrorCode.INVALID_ARGUMENT,
-                            "Workspace is already bound in config.toml; use --attach or pick a dedicated hub directory.",
-                        )
-                if eff_allowed != ["*"]:
-                    for sid in eff_allowed:
-                        cfg.get_space_binding(sid)
+            cfg = load_config(mem_home_canon)
+            for b in cfg.bindings:
+                if canonical_key(b.workspace) == ws_key:
+                    raise MemDockError(
+                        ErrorCode.INVALID_ARGUMENT,
+                        "Workspace is already bound in config.toml; use --attach or pick a dedicated hub directory.",
+                    )
+            if eff_allowed != ["*"]:
+                for sid in eff_allowed:
+                    cfg.get_space_binding(sid)
             _ensure_memory_home_dirs(mem_home_canon, include_hub_dirs=True)
             if allow_update and (people_read_only is not None or digest_read_only is not None):
                 (
@@ -1332,12 +1342,18 @@ def build_hub_global_snippet(
 
     config_bootstrapped = False
     if not config_existed and not dry_run:
-        _bootstrap_minimal_hub_config(
-            mem_home_canon,
-            people_read_only=people_read_only,
-            digest_read_only=digest_read_only,
-        )
-        config_bootstrapped = True
+        with FileLock(_config_lock_path(mem_home_canon)):
+            if not cfg_path.is_file():
+                _bootstrap_minimal_hub_config(
+                    mem_home_canon,
+                    people_read_only=people_read_only,
+                    digest_read_only=digest_read_only,
+                )
+                config_bootstrapped = True
+            elif eff_allowed != ["*"]:
+                cfg = load_config(mem_home_canon)
+                for sid in eff_allowed:
+                    cfg.get_space_binding(sid)
 
     snippet_text, snippet_format = build_hub_snippet(
         client=client,
@@ -1623,19 +1639,21 @@ def build_client_global_snippets(
                 "处理高保密团队仓库时，建议使用独立 Hub 工作区，或通过 --exclude-spaces 排除敏感个人空间并保持宿主工具确认开启。",
             ]
         hub_res["mode"] = "hub_ro"
-        hub_res["space_id"] = space_id
+        hub_res["space_id"] = None
         hub_res["target_path_hint"] = target_hint
         hub_res["instructions"] = instructions
         hub_res["tier1_clients"] = list(TIER1_CLIENTS)
         return hub_res
 
     _validate_space_id(space_id, allow_legacy_reserved=False)
-    office_ws = mem_home_canon / "workspaces" / space_id.lower()
+    resolved_space_id = space_id.lower()
+    office_ws = mem_home_canon / "workspaces" / resolved_space_id
     cfg_path = mem_home_canon / "config.toml"
     if cfg_path.is_file():
         cfg = load_config(mem_home_canon)
         for existing in cfg.bindings:
             if existing.space_id.lower() == space_id.lower():
+                resolved_space_id = existing.space_id
                 office_ws = existing.workspace
                 break
     office_ws_canon = canonical_path(office_ws)
@@ -1683,7 +1701,7 @@ def build_client_global_snippets(
     return {
         "client": client,
         "mode": "office_rw",
-        "space_id": space_id,
+        "space_id": resolved_space_id,
         "server_name": server_name,
         "workspace": str(office_ws_canon),
         "snippet_format": snippet_format,
@@ -1872,11 +1890,22 @@ def bind_curation_workspace(
     }
 
 
-def _build_write_policy_repair_command(
+def _quote_shell_arg(part: str, *, is_windows: bool | None = None) -> str:
+    use_windows = (os.name == "nt") if is_windows is None else is_windows
+    if not use_windows:
+        return shlex.quote(part)
+    if part == "" or any(ch in _WINDOWS_SHELL_META_CHARS for ch in part):
+        escaped = re.sub(r'(\\*)"', r'\1\1\\"', part)
+        escaped = re.sub(r'(\\+)$', r'\1\1', escaped)
+        return f'"{escaped}"'
+    return part
+
+
+def _build_write_policy_repair_args(
     binding: SpaceBinding,
     memory_home: Path,
     client: str,
-) -> str:
+) -> list[str]:
     all_clients = ",".join(binding.clients or (client,))
     parts = [
         "memdock",
@@ -1907,14 +1936,23 @@ def _build_write_policy_repair_command(
             "--allow-update",
         ]
     )
-    return " ".join(
-        f'"{part}"' if any(ch in part for ch in (" ", "\t", "\\", ":")) else part
-        for part in parts
-    )
+    return parts
+
+
+def _build_write_policy_repair_command(
+    binding: SpaceBinding,
+    memory_home: Path,
+    client: str,
+    *,
+    is_windows: bool | None = None,
+) -> str:
+    parts = _build_write_policy_repair_args(binding, memory_home, client)
+    return " ".join(_quote_shell_arg(part, is_windows=is_windows) for part in parts)
 
 
 def _inspect_missing_write_policy_bindings(cfg: HubConfig) -> list[dict[str, Any]]:
     missing: list[dict[str, Any]] = []
+    global_ro_warning = _GLOBAL_READ_ONLY_REPAIR_WARNING if cfg.read_only else None
     for binding in cfg.bindings:
         if binding.read_only:
             continue
@@ -1926,15 +1964,20 @@ def _inspect_missing_write_policy_bindings(cfg: HubConfig) -> list[dict[str, Any
                 client=client_name,
             )
             if info["checked"] is True and info["has_write_policy"] is False:
+                repair_args = _build_write_policy_repair_args(
+                    binding, cfg.memory_home, client_name
+                )
                 missing.append(
                     {
                         "space_id": binding.space_id,
                         "workspace": str(binding.workspace),
                         "client": client_name,
                         "config_rel_path": info["config_rel_path"],
-                        "repair_command": _build_write_policy_repair_command(
-                            binding, cfg.memory_home, client_name
+                        "repair_args": repair_args,
+                        "repair_command": " ".join(
+                            _quote_shell_arg(part) for part in repair_args
                         ),
+                        "global_read_only_warning": global_ro_warning,
                     }
                 )
     return missing

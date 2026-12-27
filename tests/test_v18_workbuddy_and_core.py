@@ -1283,6 +1283,20 @@ def test_config_settings_missing_write_policy_detection(tmp_path: Path) -> None:
         assert "--write-policy" in item["repair_command"]
         assert "--allow-update" in item["repair_command"]
         assert "memdock init" in item["repair_command"]
+        assert isinstance(item["repair_args"], list)
+        assert item["repair_args"][:2] == ["memdock", "init"]
+        assert "--write-policy" in item["repair_args"]
+        assert "--allow-update" in item["repair_args"]
+        assert item["global_read_only_warning"] == (
+            "Top-level read_only=true is currently active; running this repair command "
+            "with --read-only false will also set top-level read_only=false."
+        )
+
+    # Once top-level read_only=false, global_read_only_warning clears to None.
+    upd_global_off = update_config_settings(mem_home, global_read_only=False)
+    missing_off = upd_global_off["missing_write_policy_bindings"]
+    assert len(missing_off) == 2
+    assert all(item["global_read_only_warning"] is None for item in missing_off)
 
     for ws, client in ((ws_a, "claude-code"), (ws_b, "codex")):
         apply_client_adapter(
@@ -2023,6 +2037,7 @@ def test_global_snippets_all_clients_and_modes_no_side_effects(
     assert srv["args"][mh_idx + 1] == str(canonical_path(mem_home))
 
     if mode == "office_rw":
+        assert res["space_id"] == "office"
         assert server_name == "memdock-office"
         assert "--workspace" in srv["args"]
         ws_idx = srv["args"].index("--workspace")
@@ -2034,6 +2049,7 @@ def test_global_snippets_all_clients_and_modes_no_side_effects(
         assert srv["args"][wp_idx + 1] == "ask_delete_only"
         assert "--hub-read-only" not in srv["args"]
     else:
+        assert res["space_id"] is None
         assert server_name == "memdock-hub"
         assert "--mode" in srv["args"]
         assert srv["args"][srv["args"].index("--mode") + 1] == "hub"
@@ -2084,3 +2100,311 @@ def test_global_snippets_validation_english_and_custom_office_workspace(
     with pytest.raises(MemDockError) as exc_lang:
         build_client_global_snippets(mem_home, lang="de")
     assert exc_lang.value.code == ErrorCode.INVALID_ARGUMENT.value
+
+    # office_rw preserves existing binding casing and lowercases unbound space_id.
+    res_matched_case = build_client_global_snippets(
+        mem_home, client="generic", mode="office_rw", space_id="OFFICE"
+    )
+    assert res_matched_case["space_id"] == "office"
+    res_unbound_case = build_client_global_snippets(
+        mem_home, client="generic", mode="office_rw", space_id="MyOffice"
+    )
+    assert res_unbound_case["space_id"] == "myoffice"
+    res_hub_case = build_client_global_snippets(
+        mem_home, client="generic", mode="hub_ro", space_id="MyOffice"
+    )
+    assert res_hub_case["space_id"] is None
+
+
+def test_build_hub_global_snippet_bootstrap_lock_and_concurrent_config(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_lock = bind_mod.FileLock
+    lock_names: list[str] = []
+
+    class _TrackingLock:
+        def __init__(self, lock_path: Path, *args, **kwargs):
+            self._inner = real_lock(lock_path, *args, **kwargs)
+            self._name = lock_path.name
+
+        def __enter__(self):
+            lock_names.append(self._name)
+            return self._inner.__enter__()
+
+        def __exit__(self, exc_type, exc, tb):
+            return self._inner.__exit__(exc_type, exc, tb)
+
+    # Bootstrapping acquires config.lock.
+    mem_home_boot = tmp_path / "hub_boot"
+    monkeypatch.setattr(bind_mod, "FileLock", _TrackingLock)
+    res_boot = build_hub_global_snippet(mem_home_boot, client="generic", dry_run=False)
+    assert res_boot["config_bootstrapped"] is True
+    assert lock_names == ["config.lock"]
+    assert (mem_home_boot / "config.toml").is_file()
+
+    # Concurrent config.toml creation before lock acquisition must NOT be overwritten.
+    mem_home_race = tmp_path / "hub_race"
+    cfg_path = mem_home_race / "config.toml"
+    concurrent_text = (
+        "read_only = true\n\n"
+        "[profile]\nread_only = true\n\n"
+        "[people]\nread_only = true\n\n"
+        "[digest]\nread_only = true\n"
+    )
+    created_once = False
+
+    class _RacingLock:
+        def __init__(self, lock_path: Path, *args, **kwargs):
+            self._inner = real_lock(lock_path, *args, **kwargs)
+
+        def __enter__(self):
+            nonlocal created_once
+            self._inner.__enter__()
+            if not created_once:
+                created_once = True
+                cfg_path.parent.mkdir(parents=True, exist_ok=True)
+                cfg_path.write_text(concurrent_text, encoding="utf-8", newline="\n")
+            return self._inner
+
+        def __exit__(self, exc_type, exc, tb):
+            return self._inner.__exit__(exc_type, exc, tb)
+
+    monkeypatch.setattr(bind_mod, "FileLock", _RacingLock)
+    res_race = build_hub_global_snippet(mem_home_race, client="generic", dry_run=False)
+    assert res_race["config_bootstrapped"] is False
+    assert cfg_path.read_text(encoding="utf-8") == concurrent_text
+
+
+def test_repair_command_quoting_and_args(tmp_path: Path) -> None:
+    import shlex
+
+    # Test POSIX quoting via shlex.quote and Windows quoting rules directly.
+    tricky = "a b\"c$d`e;f&g|h'i(j)k%l\\"
+    posix_quoted = bind_mod._quote_shell_arg(tricky, is_windows=False)
+    assert shlex.split(posix_quoted) == [tricky]
+
+    win_quoted = bind_mod._quote_shell_arg(tricky, is_windows=True)
+    assert win_quoted.startswith('"') and win_quoted.endswith('"')
+    assert '\\"' in win_quoted
+    assert win_quoted.endswith('\\\\"')
+
+    # Empty string and trailing backslash variants.
+    assert bind_mod._quote_shell_arg("", is_windows=True) == '""'
+    assert bind_mod._quote_shell_arg("C:\\dir\\", is_windows=True) == '"C:\\dir\\\\"'
+    assert bind_mod._quote_shell_arg("plain-arg", is_windows=True) == "plain-arg"
+    assert bind_mod._quote_shell_arg("a,b", is_windows=True) == "a,b"
+
+    # End-to-end special-character workspace path (safe on Windows & POSIX filesystems).
+    ws_special = tmp_path / "ws $team & (notes) '1' %x%"
+    ws_special.mkdir()
+    mem_home = tmp_path / "mh special"
+    binding = _make_binding(ws_special, "sp-quote", "claude-code", read_only=False)
+    repair_args = bind_mod._build_write_policy_repair_args(binding, mem_home, "claude-code")
+    assert repair_args[repair_args.index("--workspace") + 1] == str(binding.workspace)
+    assert repair_args[repair_args.index("--memory-home") + 1] == str(mem_home)
+
+    posix_cmd = bind_mod._build_write_policy_repair_command(
+        binding, mem_home, "claude-code", is_windows=False
+    )
+    assert shlex.split(posix_cmd) == repair_args
+
+    win_cmd = bind_mod._build_write_policy_repair_command(
+        binding, mem_home, "claude-code", is_windows=True
+    )
+    assert f'"{binding.workspace}"' in win_cmd
+    assert f'"{mem_home}"' in win_cmd
+
+
+def test_inspect_binding_write_policy_rejects_invalid_policy_value(
+    tmp_path: Path,
+) -> None:
+    mem_home = tmp_path / "memory_home"
+    ws = tmp_path / "ws_typo"
+    ws.mkdir()
+    space_id = "office"
+    server_name = default_server_name(space_id, "workbuddy")
+    (ws / ".mcp.json").write_text(
+        json.dumps(
+            {
+                "mcpServers": {
+                    server_name: {
+                        "command": sys.executable,
+                        "args": [
+                            "-m",
+                            "memdock.server",
+                            "--memory-home",
+                            str(canonical_path(mem_home)),
+                            "--workspace",
+                            str(canonical_path(ws)),
+                            "--write-policy",
+                            "ask_del",
+                        ],
+                    }
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    info = inspect_binding_write_policy(
+        _make_binding(ws, space_id, "workbuddy", read_only=False),
+        mem_home,
+    )
+    assert info == {
+        "client": "workbuddy",
+        "checked": True,
+        "has_write_policy": False,
+        "write_policy": None,
+        "config_rel_path": ".mcp.json",
+    }
+
+
+def test_restore_config_backup_symlink_recheck_and_rollback_status(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mem_home = tmp_path / "memory_home"
+    ws_a = tmp_path / "ws_sym_a"
+    ws_b = tmp_path / "ws_sym_b"
+    ws_a.mkdir()
+    ws_b.mkdir()
+    cfg_path = _write_shared_space_config(mem_home, ws_a, ws_b)
+    upd = update_config_settings(mem_home, global_read_only=False)
+    snap_name = upd["backup_file"]
+
+    # Simulate symlink swap occurring after the pre-lock check, caught inside FileLock.
+    real_lock = admin_mod.FileLock
+    real_is_symlink = Path.is_symlink
+    swapped = False
+
+    def _fake_is_symlink(self: Path) -> bool:
+        if swapped and self == canonical_path(cfg_path):
+            return True
+        return real_is_symlink(self)
+
+    class _SymlinkSwapLock:
+        def __init__(self, lock_path: Path, *args, **kwargs):
+            self._inner = real_lock(lock_path, *args, **kwargs)
+
+        def __enter__(self):
+            nonlocal swapped
+            self._inner.__enter__()
+            swapped = True
+            return self._inner
+
+        def __exit__(self, exc_type, exc, tb):
+            return self._inner.__exit__(exc_type, exc, tb)
+
+    monkeypatch.setattr(admin_mod, "FileLock", _SymlinkSwapLock)
+    monkeypatch.setattr(Path, "is_symlink", _fake_is_symlink)
+    with pytest.raises(MemDockError) as exc_sym:
+        restore_backup(mem_home, snap_name, target_kind="config", force=True)
+    assert exc_sym.value.code == ErrorCode.INVALID_ARGUMENT.value
+    assert "symlink" in exc_sym.value.message.lower()
+
+    monkeypatch.setattr(admin_mod, "FileLock", real_lock)
+    monkeypatch.setattr(Path, "is_symlink", real_is_symlink)
+
+    # Verification failure with successful rollback reports "was rolled back".
+    def _boom_runtime(_mh: Path):
+        raise RuntimeError("verify exploded")
+
+    monkeypatch.setattr(admin_mod, "load_config", _boom_runtime)
+    with pytest.raises(MemDockError) as exc_rb_ok:
+        restore_backup(mem_home, snap_name, target_kind="config", force=True)
+    assert exc_rb_ok.value.code == ErrorCode.GUARD_FAILED.value
+    assert "was rolled back" in exc_rb_ok.value.message
+
+    # Verification failure where rollback write also fails reports "rollback FAILED".
+    real_atomic_write = admin_mod._atomic_write_bytes
+    write_calls = 0
+
+    def _fail_rollback_write(path: Path, data: bytes) -> None:
+        nonlocal write_calls
+        write_calls += 1
+        if write_calls == 2:
+            raise OSError("disk full during rollback")
+        real_atomic_write(path, data)
+
+    monkeypatch.setattr(admin_mod, "_atomic_write_bytes", _fail_rollback_write)
+    with pytest.raises(MemDockError) as exc_rb_fail:
+        restore_backup(mem_home, snap_name, target_kind="config", force=True)
+    assert exc_rb_fail.value.code == ErrorCode.GUARD_FAILED.value
+    assert "rollback FAILED" in exc_rb_fail.value.message
+
+
+def test_bind_hub_workspace_revalidates_under_lock_even_when_config_existed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mem_home = tmp_path / "memory_home"
+    ws_existing = tmp_path / "ws_existing"
+    ws_hub = tmp_path / "ws_hub"
+    ws_existing.mkdir()
+    ws_hub.mkdir()
+    bind_workspace(mem_home, ws_existing, "proj", client="workbuddy", read_only=True)
+
+    cfg_path = mem_home / "config.toml"
+    initial_cfg_text = cfg_path.read_text(encoding="utf-8")
+    real_lock = bind_mod.FileLock
+    mutated = False
+    mutation_action = ""
+
+    class _RaceLock:
+        def __init__(self, lock_path: Path, *args, **kwargs):
+            self._inner = real_lock(lock_path, *args, **kwargs)
+
+        def __enter__(self):
+            nonlocal mutated
+            self._inner.__enter__()
+            if not mutated:
+                mutated = True
+                if mutation_action == "bind_collision":
+                    cfg_path.write_text(
+                        initial_cfg_text
+                        + (
+                            "\n[[bindings]]\n"
+                            f"workspace = {_toml_str(str(canonical_path(ws_hub)))}\n"
+                            'space_id = "hubcollide"\n'
+                            "read_only = true\n"
+                            'client = "workbuddy"\n'
+                        ),
+                        encoding="utf-8",
+                        newline="\n",
+                    )
+                elif mutation_action == "remove_space":
+                    cfg_path.write_text(
+                        "read_only = true\n\n[profile]\nread_only = true\n",
+                        encoding="utf-8",
+                        newline="\n",
+                    )
+                elif mutation_action == "delete_config":
+                    cfg_path.unlink()
+            return self._inner
+
+        def __exit__(self, exc_type, exc, tb):
+            return self._inner.__exit__(exc_type, exc, tb)
+
+    monkeypatch.setattr(bind_mod, "FileLock", _RaceLock)
+
+    # Case A: config existed, ws_hub gets bound concurrently before lock -> INVALID_ARGUMENT.
+    mutated = False
+    mutation_action = "bind_collision"
+    with pytest.raises(MemDockError) as exc_col:
+        bind_hub_workspace(mem_home, ws_hub, client="workbuddy", allowed_spaces=["proj"])
+    assert exc_col.value.code == ErrorCode.INVALID_ARGUMENT.value
+    assert "already bound" in exc_col.value.message
+
+    # Case B: config existed, allowed space removed concurrently before lock -> SPACE_UNBOUND.
+    cfg_path.write_text(initial_cfg_text, encoding="utf-8", newline="\n")
+    mutated = False
+    mutation_action = "remove_space"
+    with pytest.raises(MemDockError) as exc_sp:
+        bind_hub_workspace(mem_home, ws_hub, client="workbuddy", allowed_spaces=["proj"])
+    assert exc_sp.value.code == ErrorCode.SPACE_UNBOUND.value
+
+    # Case C: config existed, config.toml deleted concurrently before lock with explicit allowed_spaces -> SPACE_UNBOUND.
+    cfg_path.write_text(initial_cfg_text, encoding="utf-8", newline="\n")
+    mutated = False
+    mutation_action = "delete_config"
+    with pytest.raises(MemDockError) as exc_del:
+        bind_hub_workspace(mem_home, ws_hub, client="workbuddy", allowed_spaces=["proj"])
+    assert exc_del.value.code == ErrorCode.SPACE_UNBOUND.value
+    assert not cfg_path.exists()

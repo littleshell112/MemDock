@@ -69,6 +69,7 @@ const I18N = {
     noLocks: "当前无活跃锁文件",
     configValid: "配置校验通过",
     configInvalid: "配置异常",
+    configInvalidRestoreHint: "请先在下方「备份快照与配置恢复」中恢复正常的 config/*.toml 快照，或手动修复 config.toml 后点击刷新。",
     alignmentOk: "客户端绑定已对齐",
     alignmentDrift: "发现绑定偏差",
     aiGlobalRO: "全局 AI 写入已关闭",
@@ -110,6 +111,7 @@ const I18N = {
     validityLabel: "结论有效性",
     tagsLabel: "标签（逗号分隔）",
     peopleLinksLabel: "关联联系人",
+    uncachedPersonBadge: "未缓存",
     noPeopleYet: "暂无联系人，可先前往「人脉通讯录」创建。",
     extraFieldsLabel: "空间扩展字段",
     bodyLabel: "正文（支持 Markdown）",
@@ -304,6 +306,7 @@ const I18N = {
     noLocks: "No active lock files",
     configValid: "Config valid",
     configInvalid: "Config invalid",
+    configInvalidRestoreHint: "Restore a healthy config/*.toml snapshot under Backups & Config Restore below, or fix config.toml and click Refresh.",
     alignmentOk: "Bindings aligned",
     alignmentDrift: "Binding drift detected",
     aiGlobalRO: "Global AI write OFF",
@@ -345,6 +348,7 @@ const I18N = {
     validityLabel: "Validity",
     tagsLabel: "Tags (comma-separated)",
     peopleLinksLabel: "Linked People",
+    uncachedPersonBadge: "uncached",
     noPeopleYet: "No contacts yet. Create one in People first.",
     extraFieldsLabel: "Space Extra Fields",
     bodyLabel: "Body (Markdown supported)",
@@ -811,6 +815,28 @@ function clearSearchTimers(scope = null) {
     }
     state.searchSeq[key] += 1;
   }
+}
+
+export function mergeSelectedPeople(existingPeople, renderedIds, checkedIds) {
+  const existing = Array.isArray(existingPeople) ? existingPeople : [];
+  const renderedSet = new Set(
+    Array.isArray(renderedIds) ? renderedIds : Array.from(renderedIds || [])
+  );
+  const result = [];
+  const seen = new Set();
+  for (const rawId of existing) {
+    const id = typeof rawId === "string" ? rawId.trim() : "";
+    if (!id || renderedSet.has(id) || seen.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+  }
+  for (const rawId of checkedIds || []) {
+    const id = typeof rawId === "string" ? rawId.trim() : "";
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+  }
+  return result;
 }
 
 export function renderSafeMarkdown(rawText) {
@@ -1440,16 +1466,45 @@ async function loadProfileData() {
 }
 
 async function loadSettingsAndRecovery() {
-  const [settings, trashRes, backupsRes] = await Promise.all([
+  const [settingsRes, trashRes, backupsRes] = await Promise.allSettled([
     apiRequest("/api/settings"),
     apiRequest("/api/trash"),
     apiRequest("/api/backups"),
   ]);
-  state.settings = settings;
-  state.trashItems = trashRes.items || [];
-  state.backupItems = backupsRes.items || [];
-  if (settings?.spaces?.length && !settings.spaces.some((s) => s.space_id === state.connectSpaceId)) {
-    state.connectSpaceId = settings.spaces[0].space_id;
+  if (settingsRes.status === "fulfilled") {
+    state.settings = settingsRes.value;
+  } else {
+    state.settings = {
+      initialized: true,
+      config_valid: false,
+      config_error: settingsRes.reason?.message || "Failed to load settings",
+      global_read_only: null,
+      profile_read_only: null,
+      people_read_only: null,
+      digest_read_only: null,
+      spaces: [],
+      workspaces: [],
+      missing_write_policy_bindings: [],
+    };
+    showToast(settingsRes.reason?.message || "Failed to load settings", "error");
+  }
+  if (trashRes.status === "fulfilled") {
+    state.trashItems = trashRes.value?.items || [];
+  } else {
+    state.trashItems = [];
+    showToast(trashRes.reason?.message || "Failed to load trash", "error");
+  }
+  if (backupsRes.status === "fulfilled") {
+    state.backupItems = backupsRes.value?.items || [];
+  } else {
+    state.backupItems = [];
+    showToast(backupsRes.reason?.message || "Failed to load backups", "error");
+  }
+  if (
+    state.settings?.spaces?.length &&
+    !state.settings.spaces.some((s) => s.space_id === state.connectSpaceId)
+  ) {
+    state.connectSpaceId = state.settings.spaces[0].space_id;
   }
   await loadConnectSnippet();
 }
@@ -1995,17 +2050,32 @@ function renderCardDetailOrEditor() {
       </div>`
     )
     .join("");
-  const peopleOptions = state.allPeopleCache.length
-    ? state.allPeopleCache
-        .map((p) => {
-          const checked = d.people.includes(p.id) ? "checked" : "";
-          return `<label class="people-option">
-            <input type="checkbox" data-card-person="${escapeHtml(p.id)}" ${checked}>
-            <span>${escapeHtml(p.name)}</span>
-          </label>`;
-        })
-        .join("")
-    : `<span class="small muted">${escapeHtml(t("noPeopleYet"))}</span>`;
+  const cachedIds = new Set(state.allPeopleCache.map((p) => p.id));
+  const uncachedPeopleIds = Array.from(
+    new Set(
+      (d.people || [])
+        .map((pid) => (typeof pid === "string" ? pid.trim() : ""))
+        .filter((pid) => pid && !cachedIds.has(pid))
+    )
+  );
+  const cachedOptions = state.allPeopleCache.map((p) => {
+    const checked = d.people.includes(p.id) ? "checked" : "";
+    return `<label class="people-option">
+      <input type="checkbox" data-card-person="${escapeHtml(p.id)}" ${checked}>
+      <span>${escapeHtml(p.name)}</span>
+    </label>`;
+  });
+  const uncachedOptions = uncachedPeopleIds.map(
+    (pid) => `<label class="people-option people-option-uncached">
+      <input type="checkbox" data-card-person="${escapeHtml(pid)}" data-card-person-uncached="true" checked>
+      <span class="mono">${escapeHtml(pid)}</span>
+      <span class="badge badge-warn">${escapeHtml(t("uncachedPersonBadge"))}</span>
+    </label>`
+  );
+  const peopleOptions =
+    cachedOptions.length || uncachedOptions.length
+      ? cachedOptions.concat(uncachedOptions).join("")
+      : `<span class="small muted">${escapeHtml(t("noPeopleYet"))}</span>`;
 
   return `<form id="card-editor-form" class="panel stack-md">
     <div class="row-between">
@@ -2329,9 +2399,15 @@ function bindCardDetailEvents(root) {
     d.business_fact_as_of = form.querySelector("#card-as-of")?.value ?? "";
     d.tagsText = form.querySelector("#card-tags")?.value ?? "";
     d.body = form.querySelector("#card-body")?.value ?? "";
-    d.people = Array.from(form.querySelectorAll("[data-card-person]:checked")).map((el) =>
-      el.getAttribute("data-card-person")
-    );
+    const allPersonInputs = Array.from(form.querySelectorAll("[data-card-person]"));
+    const renderedPersonIds = allPersonInputs
+      .map((el) => el.getAttribute("data-card-person"))
+      .filter(Boolean);
+    const checkedPersonIds = allPersonInputs
+      .filter((el) => el.checked)
+      .map((el) => el.getAttribute("data-card-person"))
+      .filter(Boolean);
+    d.people = mergeSelectedPeople(d.people, renderedPersonIds, checkedPersonIds);
     form.querySelectorAll("[data-card-extra]").forEach((el) => {
       const k = el.getAttribute("data-card-extra");
       if (k) d.extraFields[k] = el.value;
@@ -3765,6 +3841,8 @@ function renderSettingsView(root) {
       </table></div>`
     : `<div class="muted small">${escapeHtml(t("backupsEmpty"))}</div>`;
 
+  const isConfigInvalid = Boolean(s.initialized && s.config_valid === false);
+
   root.innerHTML = `<div class="stack-lg">
     <section class="panel stack-md">
       <div class="panel-header">
@@ -3772,26 +3850,36 @@ function renderSettingsView(root) {
           <h2 class="panel-title">${escapeHtml(t("settingsAiTitle"))}</h2>
           <p class="panel-subtitle">${escapeHtml(t("settingsAiSubtitle"))}</p>
         </div>
-        ${s.initialized ? `<button type="button" id="btn-save-settings" class="btn btn-primary btn-sm">${escapeHtml(t("settingsSaveBtn"))}</button>` : ""}
+        ${s.initialized && !isConfigInvalid ? `<button type="button" id="btn-save-settings" class="btn btn-primary btn-sm">${escapeHtml(t("settingsSaveBtn"))}</button>` : ""}
       </div>
 
       ${
-        s.initialized
-          ? `<div class="stack-sm">
-              ${renderSwitchRow("set-global-ai", t("settingsGlobalAi"), t("settingsGlobalAiDesc"), !s.global_read_only)}
-              ${renderSwitchRow("set-people-ai", t("settingsPeopleAi"), t("settingsPeopleAiDesc"), !s.people_read_only)}
-              ${renderSwitchRow("set-digest-ai", t("settingsDigestAi"), t("settingsDigestAiDesc"), !s.digest_read_only)}
-              ${renderSwitchRow("set-profile-ai", t("settingsProfileAi"), t("settingsProfileAiDesc"), !s.profile_read_only)}
-            </div>
-            ${missingWpHtml}
-            <div class="stack-sm">
-              <div class="small muted"><strong>${escapeHtml(t("settingsSpacesTitle"))}</strong></div>
-              ${spacesAiHtml || `<div class="muted small">${escapeHtml(t("noSpacesHint"))}</div>`}
+        isConfigInvalid
+          ? `<div class="banner banner-danger">
+              <div class="banner-content">
+                <div class="banner-title">${escapeHtml(t("configInvalid"))}</div>
+                <div class="banner-desc">
+                  <div class="mono small">${escapeHtml(s.config_error || "")}</div>
+                  <div>${escapeHtml(t("configInvalidRestoreHint"))}</div>
+                </div>
+              </div>
             </div>`
-          : `<div class="banner banner-accent">
-              <div class="banner-content"><div class="banner-desc">${escapeHtml(t("noConfigSettingsHint"))}</div></div>
-              <button type="button" id="btn-init-office-set" class="btn btn-primary btn-sm">${escapeHtml(t("onboardBtn"))}</button>
-            </div>`
+          : s.initialized
+            ? `<div class="stack-sm">
+                ${renderSwitchRow("set-global-ai", t("settingsGlobalAi"), t("settingsGlobalAiDesc"), !s.global_read_only)}
+                ${renderSwitchRow("set-people-ai", t("settingsPeopleAi"), t("settingsPeopleAiDesc"), !s.people_read_only)}
+                ${renderSwitchRow("set-digest-ai", t("settingsDigestAi"), t("settingsDigestAiDesc"), !s.digest_read_only)}
+                ${renderSwitchRow("set-profile-ai", t("settingsProfileAi"), t("settingsProfileAiDesc"), !s.profile_read_only)}
+              </div>
+              ${missingWpHtml}
+              <div class="stack-sm">
+                <div class="small muted"><strong>${escapeHtml(t("settingsSpacesTitle"))}</strong></div>
+                ${spacesAiHtml || `<div class="muted small">${escapeHtml(t("noSpacesHint"))}</div>`}
+              </div>`
+            : `<div class="banner banner-accent">
+                <div class="banner-content"><div class="banner-desc">${escapeHtml(t("noConfigSettingsHint"))}</div></div>
+                <button type="button" id="btn-init-office-set" class="btn btn-primary btn-sm">${escapeHtml(t("onboardBtn"))}</button>
+              </div>`
       }
     </section>
 

@@ -1271,3 +1271,156 @@ def test_settings_config_backup_restore_ops_and_path_traversal(
     finally:
         server.shutdown()
     _wait_for_no_workbench_threads()
+
+
+def test_corrupt_config_settings_returns_200_and_allows_backup_recovery(
+    tmp_path: Path,
+) -> None:
+    mem_home = tmp_path / "mem"
+    ws = tmp_path / "ws_recover"
+    ws.mkdir()
+    _seed_space_dirs(mem_home, "office")
+    _write_workbench_config(
+        mem_home,
+        global_read_only=True,
+        people_read_only=True,
+        digest_read_only=True,
+        bindings=[
+            {
+                "workspace": ws,
+                "space_id": "office",
+                "read_only": True,
+                "client": "workbuddy",
+            }
+        ],
+    )
+
+    server = WorkbenchServer(mem_home, auto_shutdown=False)
+    server.start_in_background()
+    try:
+        # Trigger a config backup snapshot through a normal settings update.
+        st_upd, upd = _api_json(
+            server,
+            "PUT",
+            "/api/settings",
+            {"people_read_only": False},
+        )
+        assert st_upd == 200
+        backup_file = upd["backup_file"]
+        assert backup_file.startswith("config/")
+
+        # Corrupt config.toml on disk.
+        (mem_home / "config.toml").write_text("[broken toml ==", encoding="utf-8")
+
+        st_set, settings = _api_json(server, "GET", "/api/settings")
+        assert st_set == 200
+        assert settings["initialized"] is True
+        assert settings["config_valid"] is False
+        assert isinstance(settings["config_error"], str) and settings["config_error"]
+        assert settings["global_read_only"] is None
+        assert settings["people_read_only"] is None
+        assert settings["digest_read_only"] is None
+        assert settings["profile_read_only"] is None
+        assert settings["spaces"] == []
+        assert settings["workspaces"] == []
+        assert settings["missing_write_policy_bindings"] == []
+        assert settings["tier1_clients"] == ["workbuddy", "antigravity", "codex"]
+        assert "workbuddy" in settings["all_clients"]
+        assert "office-daily" in {p["name"] for p in settings["presets"]}
+
+        st_bk, backups = _api_json(server, "GET", "/api/backups")
+        assert st_bk == 200
+        assert any(item["filename"] == backup_file for item in backups["items"])
+
+        st_res, restored = _api_json(
+            server,
+            "POST",
+            "/api/backups/restore",
+            {"filename": backup_file, "target_kind": "config", "force": True},
+        )
+        assert st_res == 200
+        assert restored["entity_kind"] == "config"
+
+        st_ok, settings_ok = _api_json(server, "GET", "/api/settings")
+        assert st_ok == 200
+        assert settings_ok["initialized"] is True
+        assert settings_ok["config_valid"] is True
+        assert settings_ok["config_error"] is None
+        assert settings_ok["people_read_only"] is True
+    finally:
+        server.shutdown()
+    _wait_for_no_workbench_threads()
+
+
+def test_large_person_and_digest_body_exceeding_budget_returns_full_body(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import memdock.workbench.server as workbench_server_mod
+
+    mem_home = tmp_path / "mem"
+    ws = tmp_path / "ws_large"
+    ws.mkdir()
+    _seed_space_dirs(mem_home, "office")
+    _write_workbench_config(
+        mem_home,
+        global_read_only=True,
+        people_read_only=True,
+        digest_read_only=True,
+        bindings=[
+            {
+                "workspace": ws,
+                "space_id": "office",
+                "read_only": True,
+                "client": "workbuddy",
+            }
+        ],
+    )
+
+    monkeypatch.setattr(workbench_server_mod, "_FULL_WORKBENCH_BUDGET", 100)
+    long_person_body = "# 背景\n" + ("联系人详细记录。" * 40) + "\n"
+    long_digest_body = "# 周报\n" + ("跨空间摘要内容。" * 40) + "\n"
+    assert len(long_person_body) > 100
+    assert len(long_digest_body) > 100
+
+    server = WorkbenchServer(mem_home, auto_shutdown=False)
+    server.start_in_background()
+    try:
+        st_cp, cp = _api_json(
+            server,
+            "POST",
+            "/api/people",
+            {"name": "长正文测试", "body": long_person_body},
+        )
+        assert st_cp == 201
+        st_gp, gp = _api_json(server, "GET", f"/api/people/{cp['id']}")
+        assert st_gp == 200
+        assert gp["body"] == long_person_body
+        assert gp["content"] == long_person_body
+        assert gp["body"] != ""
+
+        st_cd, cd = _api_json(
+            server,
+            "POST",
+            "/api/digests",
+            {
+                "title": "长摘要测试",
+                "digest_kind": "active",
+                "body": long_digest_body,
+            },
+        )
+        assert st_cd == 201
+        st_gd, gd = _api_json(server, "GET", f"/api/digests/{cd['id']}")
+        assert st_gd == 200
+        assert gd["body"] == long_digest_body
+        assert gd["content"] == long_digest_body
+        assert gd["body"] != ""
+
+        # Trailing newline in route path must not match under re.fullmatch.
+        st_nl, _ = _api_json(server, "GET", "/api/ping%0a")
+        assert st_nl == 404
+        route, match = server._match_route("GET", "/api/ping\n")
+        assert route is None and match is None
+    finally:
+        server.shutdown()
+    _wait_for_no_workbench_threads()

@@ -877,7 +877,7 @@ class WorkbenchServer:
         for route in routes:
             if route.method != method:
                 continue
-            match = route.pattern.match(path)
+            match = route.pattern.fullmatch(path)
             if match is not None:
                 return route, match
         return None, None
@@ -885,7 +885,7 @@ class WorkbenchServer:
     def _path_matches_any_method(self, path: str) -> bool:
         with self._lock:
             routes = tuple(self._routes)
-        return any(route.pattern.match(path) is not None for route in routes)
+        return any(route.pattern.fullmatch(path) is not None for route in routes)
 
     def _handle_ping(self, _req: ApiRequest) -> tuple[int, dict[str, Any]]:
         return 200, {"ok": True, "pid": os.getpid()}
@@ -1262,17 +1262,29 @@ class WorkbenchServer:
         person_id = _validate_path_id(req.params["person_id"], "person_id")
         cfg = self._load_config()
         store = PeopleStore(cfg, host_approval_verified=True)
+        card = store.resolve(person_id)
+        if card is None:
+            raise MemDockError(ErrorCode.NOT_FOUND, "Resource not found.")
+        full_budget = max(1, _FULL_WORKBENCH_BUDGET, len(card.body))
         payload = store.read_person(
             person_id,
             allowed_spaces=tuple(cfg.list_space_ids()),
             mode="full",
             include_space_id=True,
             index_backend=ScanIndexBackend(self.memory_home, config=cfg),
-            short_card_chars=_FULL_WORKBENCH_BUDGET,
-            full_budget_chars=_FULL_WORKBENCH_BUDGET,
+            short_card_chars=full_budget,
+            full_budget_chars=full_budget,
         )
+        if payload.get("mode_used") != "full" or payload.get("budget_exceeded"):
+            latest = store.resolve(person_id)
+            if latest is None:
+                raise MemDockError(ErrorCode.NOT_FOUND, "Resource not found.")
+            payload["version"] = latest.version
+            payload["body"] = latest.body
+            payload["content"] = latest.body
+        else:
+            payload["body"] = payload.get("content", "")
         payload["base_version"] = payload["version"]
-        payload["body"] = payload.get("content", "")
         payload["allowed_extra_fields"] = list(cfg.people.allowed_extra_fields)
         return 200, payload
 
@@ -1412,14 +1424,26 @@ class WorkbenchServer:
         digest_id = _validate_path_id(req.params["digest_id"], "digest_id")
         cfg = self._load_config()
         store = DigestStore(cfg, host_approval_verified=True)
+        card = store.resolve(digest_id)
+        if card is None:
+            raise MemDockError(ErrorCode.NOT_FOUND, "Resource not found.")
+        full_budget = max(1, _FULL_WORKBENCH_BUDGET, len(card.body))
         payload = store.read_digest(
             digest_id,
             mode="full",
-            short_card_chars=_FULL_WORKBENCH_BUDGET,
-            full_budget_chars=_FULL_WORKBENCH_BUDGET,
+            short_card_chars=full_budget,
+            full_budget_chars=full_budget,
         )
+        if payload.get("mode_used") != "full" or payload.get("budget_exceeded"):
+            latest = store.resolve(digest_id)
+            if latest is None:
+                raise MemDockError(ErrorCode.NOT_FOUND, "Resource not found.")
+            payload["version"] = latest.version
+            payload["body"] = latest.body
+            payload["content"] = latest.body
+        else:
+            payload["body"] = payload.get("content", "")
         payload["base_version"] = payload["version"]
-        payload["body"] = payload.get("content", "")
         return 200, payload
 
     def _handle_create_digest(self, req: ApiRequest) -> tuple[int, dict[str, Any]]:
@@ -1505,6 +1529,8 @@ class WorkbenchServer:
         if not self._config_exists():
             return 200, {
                 "initialized": False,
+                "config_valid": False,
+                "config_error": None,
                 "memory_home": str(self.memory_home),
                 "global_read_only": None,
                 "profile_read_only": None,
@@ -1517,7 +1543,25 @@ class WorkbenchServer:
                 "tier1_clients": tier1,
                 "all_clients": all_clients,
             }
-        cfg = self._load_config()
+        try:
+            cfg = self._load_config()
+        except MemDockError as exc:
+            return 200, {
+                "initialized": True,
+                "config_valid": False,
+                "config_error": exc.message,
+                "memory_home": str(self.memory_home),
+                "global_read_only": None,
+                "profile_read_only": None,
+                "people_read_only": None,
+                "digest_read_only": None,
+                "spaces": [],
+                "workspaces": [],
+                "missing_write_policy_bindings": [],
+                "presets": presets,
+                "tier1_clients": tier1,
+                "all_clients": all_clients,
+            }
         missing_wp = inspect_missing_write_policy_bindings(self.memory_home)
         spaces_list = [
             {
@@ -1549,6 +1593,8 @@ class WorkbenchServer:
         ]
         return 200, {
             "initialized": True,
+            "config_valid": True,
+            "config_error": None,
             "memory_home": str(self.memory_home),
             "global_read_only": cfg.read_only,
             "profile_read_only": cfg.profile.read_only,

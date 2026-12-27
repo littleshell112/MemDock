@@ -147,7 +147,7 @@
 - **环境**：Windows (`win32`)、Python `3.13.15`、`uv`、`pytest-9.2.0`、`pluggy-1.7.0`、`anyio-4.16.0`
 - **环境刷新**：`uv sync --dev` → `memdock==0.4.1` 升级至 `memdock==0.5.0`（退出码 `0`）
 - **CLI 版本校验**：`uv run memdock --version` → `memdock 0.5.0`（退出码 `0`）
-- **全量回归**：`uv run pytest -v` → **323 passed in 56.43s**（0 failed，0 warnings；含 `test_repo_hygiene.py`、`test_bundled_sync.py` 及全部 V1.8 M1/M2 测试，较 `0.4.1` 的 243 项净增 80 项）
+- **全量回归**：`uv run pytest -v` → **326 passed in 44.00s**（0 failed，0 warnings；含 `test_repo_hygiene.py`、`test_bundled_sync.py` 及全部 V1.8 M1/M2 测试，较 `0.4.1` 的 243 项净增 83 项）
 - **构建产物**：`uv build` → 成功生成 `dist/memdock-0.5.0.tar.gz`（`2,109,901` 字节）与 `dist/memdock-0.5.0-py3-none-any.whl`（`271,710` 字节，共 `39` 条目）
 
 | 验收维度 | 核心验证内容 | 结论 |

@@ -909,6 +909,12 @@ def test_static_assets_packaged_utf8_no_bom_and_offline_csp() -> None:
         "@import url(http",
         "@import url(\"http",
         "@import url('http",
+        "url(http://",
+        "url(https://",
+        "url(\"http://",
+        "url(\"https://",
+        "url('http://",
+        "url('https://",
     )
     for name, text in assets.items():
         lowered = text.lower()
@@ -1128,4 +1134,60 @@ assert.ok(fencedOutside.includes("outside ok"));
     assert "searchSeq" in app_js_text
     assert "saveBtn.isConnected" in app_js_text
     assert "} finally {" in app_js_text
+
+
+def test_uncached_people_links_preserved_and_corrupt_settings_recovery_ui() -> None:
+    import importlib.resources
+    import shutil
+    import subprocess
+
+    app_js_path = Path(
+        str(importlib.resources.files("memdock.workbench.static").joinpath("app.js"))
+    )
+    app_js_text = app_js_path.read_text(encoding="utf-8")
+    assert "Promise.allSettled(" in app_js_text
+    assert "config_valid === false" in app_js_text
+    assert "mergeSelectedPeople(" in app_js_text
+    assert "uncachedPeopleIds" in app_js_text
+    assert "data-card-person-uncached" in app_js_text
+
+    node_bin = shutil.which("node")
+    if node_bin is None:
+        pytest.skip("node executable not available")
+
+    module_url = app_js_path.resolve().as_uri()
+    harness = f"""
+import assert from "node:assert/strict";
+import {{ mergeSelectedPeople }} from {module_url!r};
+
+// Preserves unrendered IDs (>200 cache limit or uncached/deleted) when syncing DOM.
+assert.deepEqual(
+  mergeSelectedPeople(["p_cached1", "p_uncached1", "p_cached2"], ["p_cached1", "p_cached2"], ["p_cached1"]),
+  ["p_uncached1", "p_cached1"]
+);
+
+// Allows explicit removal when an uncached ID IS rendered as a fallback checkbox and unchecked.
+assert.deepEqual(
+  mergeSelectedPeople(["p_cached1", "p_uncached1"], ["p_cached1", "p_uncached1"], ["p_cached1"]),
+  ["p_cached1"]
+);
+
+// Keeps checked fallback IDs and deduplicates.
+assert.deepEqual(
+  mergeSelectedPeople(["p_cached1", "p_uncached1", "p_uncached1"], ["p_cached1", "p_uncached1"], ["p_cached1", "p_uncached1", "p_cached1"]),
+  ["p_cached1", "p_uncached1"]
+);
+
+// Works when cache is completely empty (no checkboxes rendered at all).
+assert.deepEqual(
+  mergeSelectedPeople(["p_orphan1", "p_orphan2"], [], []),
+  ["p_orphan1", "p_orphan2"]
+);
+"""
+    proc = subprocess.run(
+        [node_bin, "--input-type=module", "-e", harness],
+        capture_output=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
 

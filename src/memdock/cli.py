@@ -52,6 +52,10 @@ from memdock.migrate import import_markdown_directory, stage_legacy_memory
 from memdock.presets import PRESETS
 
 _VALID_WRITE_POLICIES = ("ask_delete_only", "ask_all", "auto")
+_OFFICE_DEFAULT_ALLOWED_FLAGS = frozenset(
+    {"--office-default", "--memory-home", "--lang", "--json"}
+)
+_OFFICE_DEFAULT_VALUE_FLAGS = frozenset({"--memory-home", "--lang"})
 _BIND_DELEGATED = frozenset({"bind", "curate", "verify"})
 _ADMIN_DELEGATED = frozenset({"doctor", "trash", "backups", "unlock", "unfreeze"})
 _SLUG_INVALID_RE = re.compile(r"[^a-z0-9_-]+")
@@ -615,10 +619,24 @@ def _handle_init(rest: list[str]) -> int:
     args = parser.parse_args(rest)
     mem_home = resolve_memory_home(args.memory_home)
     if args.office_default:
-        if args.workspace is not None or args.space_id is not None:
+        disallowed: list[str] = []
+        idx = 0
+        while idx < len(rest):
+            tok = rest[idx]
+            if tok == "--":
+                break
+            flag = tok.split("=", 1)[0]
+            if flag in _OFFICE_DEFAULT_VALUE_FLAGS:
+                idx += 1 if "=" in tok else 2
+                continue
+            if flag.startswith("-") and flag not in _OFFICE_DEFAULT_ALLOWED_FLAGS:
+                if flag not in disallowed:
+                    disallowed.append(flag)
+            idx += 1
+        if disallowed:
             raise MemDockError(
                 ErrorCode.INVALID_ARGUMENT,
-                "--workspace and --space-id cannot be used with --office-default.",
+                f"Flags not supported with --office-default: {', '.join(disallowed)}.",
             )
         office_res = ensure_default_office_space(mem_home, lang=args.lang)
         next_steps = (

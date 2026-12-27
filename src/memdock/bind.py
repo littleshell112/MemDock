@@ -1430,32 +1430,34 @@ def ensure_default_office_space(
 
     mem_home_canon = canonical_path(memory_home)
     raw_office_ws = mem_home_canon / "workspaces" / _DEFAULT_OFFICE_SPACE_ID
-    raw_office_ws.mkdir(parents=True, exist_ok=True)
-    office_ws_canon = canonical_path(raw_office_ws)
-    office_ws_key = canonical_key(office_ws_canon)
+    office_ws_key = canonical_key(raw_office_ws)
 
     cfg_path = mem_home_canon / "config.toml"
     preset_obj = get_preset("office-daily")
-    office_binding: dict[str, Any] = {
-        "workspace": str(office_ws_canon),
-        "space_id": _DEFAULT_OFFICE_SPACE_ID,
-        "read_only": False,
-        "storage_mode": "external",
-        "preset": preset_obj.name,
-        "client": "generic",
-        "people_access": "read_write",
-    }
-    if preset_obj.allowed_extra_fields:
-        office_binding["allowed_extra_fields"] = list(preset_obj.allowed_extra_fields)
+
+    def _build_office_binding(ws_canon: Path) -> dict[str, Any]:
+        binding_dict: dict[str, Any] = {
+            "workspace": str(ws_canon),
+            "space_id": _DEFAULT_OFFICE_SPACE_ID,
+            "read_only": False,
+            "storage_mode": "external",
+            "preset": preset_obj.name,
+            "client": "generic",
+            "people_access": "read_write",
+        }
+        if preset_obj.allowed_extra_fields:
+            binding_dict["allowed_extra_fields"] = list(preset_obj.allowed_extra_fields)
+        return binding_dict
 
     with FileLock(_config_lock_path(mem_home_canon)):
-        _ensure_memory_home_dirs(mem_home_canon, include_hub_dirs=True)
-
         if not cfg_path.is_file():
+            _ensure_memory_home_dirs(mem_home_canon, include_hub_dirs=True)
+            raw_office_ws.mkdir(parents=True, exist_ok=True)
+            office_ws_canon = canonical_path(raw_office_ws)
             cfg_text = _render_config_toml(
                 global_read_only=False,
                 profile_read_only=True,
-                bindings=[office_binding],
+                bindings=[_build_office_binding(office_ws_canon)],
                 people_config={"read_only": False},
                 digest_config={"read_only": False},
             )
@@ -1524,7 +1526,10 @@ def ensure_default_office_space(
             )
 
         # Non-destructive append: preserve existing global, profile, people, digest toggles and bindings.
-        bindings.append(office_binding)
+        _ensure_memory_home_dirs(mem_home_canon, include_hub_dirs=True)
+        raw_office_ws.mkdir(parents=True, exist_ok=True)
+        office_ws_canon = canonical_path(raw_office_ws)
+        bindings.append(_build_office_binding(office_ws_canon))
         _backup_config_toml(mem_home_canon, cfg_path)
         cfg_text = _render_config_toml(
             global_ro,

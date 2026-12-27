@@ -1819,6 +1819,42 @@ def test_office_default_existing_config_preserves_settings_and_bindings(
     assert res_custom["space_id"] == "my-office"
     assert custom_cfg_path.read_text(encoding="utf-8") == custom_cfg_text
 
+    # When 'office' is already bound to a custom workspace elsewhere, workspaces/office is NOT created.
+    mem_home_relocated = tmp_path / "relocated_office_home"
+    mem_home_relocated.mkdir(parents=True)
+    relocated_ws = tmp_path / "relocated_office_ws"
+    relocated_ws.mkdir()
+    relocated_cfg_path = mem_home_relocated / "config.toml"
+    relocated_cfg_text = (
+        "read_only = true\n\n"
+        "[profile]\nread_only = true\n\n"
+        "[[bindings]]\n"
+        f"workspace = {_toml_str(str(canonical_path(relocated_ws)))}\n"
+        'space_id = "office"\n'
+        "read_only = true\n"
+        'client = "workbuddy"\n'
+    )
+    relocated_cfg_path.write_text(relocated_cfg_text, encoding="utf-8", newline="\n")
+    res_relocated = ensure_default_office_space(mem_home_relocated)
+    assert res_relocated["created"] is False
+    assert res_relocated["space_id"] == "office"
+    assert res_relocated["workspace"] == str(canonical_path(relocated_ws))
+    assert not (mem_home_relocated / "workspaces" / "office").exists()
+    assert not (mem_home_relocated / "workspaces").exists()
+    assert relocated_cfg_path.read_text(encoding="utf-8") == relocated_cfg_text
+
+    # When existing config.toml is corrupted, workspaces/office is NOT created.
+    mem_home_corrupt = tmp_path / "corrupt_office_home"
+    mem_home_corrupt.mkdir(parents=True)
+    corrupt_cfg_path = mem_home_corrupt / "config.toml"
+    corrupt_cfg_path.write_text("read_only = [broken", encoding="utf-8", newline="\n")
+    with pytest.raises(MemDockError) as exc_corrupt:
+        ensure_default_office_space(mem_home_corrupt)
+    assert exc_corrupt.value.code == ErrorCode.SPACE_UNBOUND.value
+    assert not (mem_home_corrupt / "workspaces" / "office").exists()
+    assert not (mem_home_corrupt / "workspaces").exists()
+    assert not (mem_home_corrupt / "spaces" / "office").exists()
+
 
 def test_office_default_cli_and_needs_client_hint(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
@@ -1874,21 +1910,41 @@ def test_office_default_cli_and_needs_client_hint(
     assert rc3 == 0
     assert "office" in capsys.readouterr().out
 
-    # Incompatible flags rejected cleanly.
+    # Incompatible flags rejected cleanly without writing anything.
     ws_empty = tmp_path / "empty_ws"
     ws_empty.mkdir()
-    rc_bad = cli_main(
-        [
-            "init",
-            "--office-default",
-            "--workspace",
-            str(ws_empty),
-            "--memory-home",
-            str(mem_home),
-        ]
-    )
-    assert rc_bad == 1
-    capsys.readouterr()
+    fresh_dry_home = tmp_path / "fresh_dry_home"
+    for extra_args in (
+        ["--dry-run"],
+        ["--workspace", str(ws_empty)],
+        ["--space-id", "other"],
+        ["--client", "workbuddy"],
+        ["--storage", "external"],
+        ["--memory-subdir", ".memdock"],
+        ["--preset", "general"],
+        ["--read-only", "false"],
+        ["--people-access", "read_only"],
+        ["--write-policy", "ask_delete_only"],
+        ["--with-l0-guard"],
+        ["--no-git-exclude"],
+        ["--allow-update"],
+        ["--link-rules"],
+        ["--allow-ephemeral"],
+        ["--output", str(tmp_path / "out.json")],
+    ):
+        rc_bad = cli_main(
+            [
+                "init",
+                "--office-default",
+                "--memory-home",
+                str(fresh_dry_home),
+                *extra_args,
+            ]
+        )
+        assert rc_bad == 1, f"Expected exit code 1 for {extra_args}"
+        err_out = capsys.readouterr().err
+        assert "INVALID_ARGUMENT" in err_out
+        assert not fresh_dry_home.exists()
 
     # needs_client hint includes workbuddy.
     rc_nc = cli_main(

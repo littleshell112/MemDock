@@ -921,6 +921,7 @@ class DigestStore:
         changes: dict[str, Any] | None = None,
         summary: str = "",
         evidence: str = "",
+        bypass_ai_read_only: bool = False,
     ) -> dict[str, Any]:
         """Create, update, or soft-delete a digest card under lock, secret scan, and backup."""
         if action not in _VALID_ACTIONS:
@@ -931,7 +932,7 @@ class DigestStore:
         summary_clean = _require_non_empty_str(summary, "summary")
         evidence_clean = _require_non_empty_str(evidence, "evidence")
 
-        if not self.config.is_digest_writable():
+        if not bypass_ai_read_only and not self.config.is_digest_writable():
             raise MemDockError(
                 ErrorCode.READ_ONLY,
                 "Writes are disabled for digest store.",

@@ -652,6 +652,7 @@ class MemoryWriter:
         summary: str = "",
         evidence: str = "",
         people_access: str = "none",
+        bypass_ai_read_only: bool = False,
     ) -> dict[str, Any]:
         """Create, update, or soft-delete (trash) a card inside the bound space."""
         if action not in _VALID_ACTIONS:
@@ -668,7 +669,7 @@ class MemoryWriter:
         _require_non_empty_str(evidence, "evidence")
 
         binding = self.config.get_space_binding(space_id)
-        if not self.config.is_space_writable(space_id):
+        if not bypass_ai_read_only and not self.config.is_space_writable(space_id):
             raise MemDockError(
                 ErrorCode.READ_ONLY,
                 "Writes are disabled for this space.",

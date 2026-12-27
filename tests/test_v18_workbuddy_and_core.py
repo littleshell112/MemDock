@@ -22,15 +22,23 @@ from memdock.adapters import (
 from memdock.bind import build_hub_global_snippet
 from memdock.cli import _detect_workspace_clients, _planned_client_files, main as cli_main
 from memdock.config import (
+    DigestConfig,
+    HubConfig,
+    PeopleConfig,
+    ProfileConfig,
     SpaceBinding,
     TIER1_CLIENTS,
     VALID_CLIENTS,
     canonical_path,
     load_config,
 )
+from memdock.digest import DigestStore
 from memdock.errors import ErrorCode, MemDockError
 from memdock.guards import run_external_guard
+from memdock.index import ScanIndexBackend
+from memdock.people import PeopleStore
 from memdock.presets import PRESETS, get_preset
+from memdock.writer import FileLock, MemoryWriter, write_frozen_sentinel
 
 
 def _toml_str(value: str) -> str:
@@ -646,3 +654,458 @@ def test_external_guard_empty_stderr_sets_local_diagnostics_none(
     assert exc.code == ErrorCode.GUARD_FAILED.value
     assert exc.message == "External guard rejected the delete operation (exit code 1)."
     assert exc.local_diagnostics is None
+
+
+def _make_all_read_only_hub_config(
+    tmp_path: Path,
+    *,
+    people_access: str = "none",
+    guard_command: tuple[str, ...] | None = None,
+) -> HubConfig:
+    mem_home = canonical_path(tmp_path / "memory_home")
+    ws = canonical_path(tmp_path / "ws_office")
+    (mem_home / "spaces" / "office" / "L0_Active").mkdir(parents=True, exist_ok=True)
+    (mem_home / "spaces" / "office" / "L0_Closed").mkdir(parents=True, exist_ok=True)
+    (mem_home / "spaces" / "office" / "L1").mkdir(parents=True, exist_ok=True)
+    (mem_home / "spaces" / "office" / "L2").mkdir(parents=True, exist_ok=True)
+    ws.mkdir(parents=True, exist_ok=True)
+    binding = SpaceBinding(
+        workspace=ws,
+        space_id="office",
+        read_only=True,
+        storage_mode="external",
+        memory_subdir=None,
+        preset="office-daily",
+        client="workbuddy",
+        clients=("workbuddy",),
+        people_access=people_access,
+        hub_clients=(),
+        hub_allowed_spaces=None,
+        hub_exclude_spaces=(),
+        allowed_extra_fields=(),
+        guard_command=guard_command,
+        guard_timeout_seconds=10,
+    )
+    return HubConfig(
+        memory_home=mem_home,
+        read_only=True,
+        profile=ProfileConfig(read_only=True),
+        bindings=(binding,),
+        people=PeopleConfig(read_only=True),
+        digest=DigestConfig(read_only=True),
+    )
+
+
+def test_bypass_ai_read_only_defaults_fail_closed_and_allows_human_crud(
+    tmp_path: Path,
+) -> None:
+    cfg = _make_all_read_only_hub_config(tmp_path, people_access="none")
+    index = ScanIndexBackend(cfg.memory_home)
+    writer = MemoryWriter(cfg, index, host_approval_verified=True)
+    people = PeopleStore(cfg, host_approval_verified=True)
+    digest = DigestStore(cfg, host_approval_verified=True)
+
+    # Default behavior (bypass_ai_read_only omitted) stays strictly Fail-Closed.
+    with pytest.raises(MemDockError) as exc_card:
+        writer.write_card(
+            "office",
+            "create",
+            layer="L0",
+            changes={"title": "Blocked by AI read-only"},
+            summary="attempt create",
+            evidence="unit test",
+        )
+    assert exc_card.value.code == ErrorCode.READ_ONLY.value
+
+    with pytest.raises(MemDockError) as exc_person:
+        people.write_person(
+            "create",
+            changes={"name": "Blocked Person"},
+            summary="attempt create person",
+            evidence="unit test",
+        )
+    assert exc_person.value.code == ErrorCode.READ_ONLY.value
+
+    with pytest.raises(MemDockError) as exc_digest:
+        digest.write_digest(
+            "create",
+            changes={"title": "Blocked Digest"},
+            summary="attempt create digest",
+            evidence="unit test",
+        )
+    assert exc_digest.value.code == ErrorCode.READ_ONLY.value
+
+    # Human bypass creates, updates, and deletes across all 3 stores with backups & trash.
+    # Also verify extra_writable_gate=False is bypassed on write_person when bypass_ai_read_only=True.
+    p_created = people.write_person(
+        "create",
+        changes={"name": "Alice Lin", "org": "Acme"},
+        summary="human create person",
+        evidence="workbench action",
+        extra_writable_gate=False,
+        bypass_ai_read_only=True,
+    )
+    assert p_created["status"] == "created"
+    pid = p_created["id"]
+
+    p_updated = people.write_person(
+        "update",
+        person_id=pid,
+        base_version=p_created["version"],
+        changes={"role": "PM", "body": "Notes on Alice."},
+        summary="human update person",
+        evidence="workbench action",
+        extra_writable_gate=False,
+        bypass_ai_read_only=True,
+    )
+    assert p_updated["status"] == "updated"
+
+    # Space card create links the person via explicit people_access="read_write" even when binding.people_access == "none".
+    c_created = writer.write_card(
+        "office",
+        "create",
+        layer="L0",
+        changes={"title": "Q1 Review", "body": "Kickoff notes.", "people": [pid]},
+        summary="human create card",
+        evidence="workbench action",
+        people_access="read_write",
+        bypass_ai_read_only=True,
+    )
+    assert c_created["status"] == "created"
+    cid = c_created["id"]
+    loaded_card = index.resolve("office", cid)
+    assert loaded_card is not None
+    assert loaded_card.frontmatter.get("people") == [pid]
+
+    c_updated = writer.write_card(
+        "office",
+        "update",
+        card_id=cid,
+        base_version=c_created["version"],
+        changes={"body": "Updated kickoff notes."},
+        summary="human update card",
+        evidence="workbench action",
+        bypass_ai_read_only=True,
+    )
+    assert c_updated["status"] == "updated"
+
+    d_created = digest.write_digest(
+        "create",
+        changes={"title": "Weekly Digest", "body": "Initial summary."},
+        summary="human create digest",
+        evidence="workbench action",
+        bypass_ai_read_only=True,
+    )
+    assert d_created["status"] == "created"
+    did = d_created["id"]
+
+    d_updated = digest.write_digest(
+        "update",
+        digest_id=did,
+        base_version=d_created["version"],
+        changes={"body": "Updated weekly summary."},
+        summary="human update digest",
+        evidence="workbench action",
+        bypass_ai_read_only=True,
+    )
+    assert d_updated["status"] == "updated"
+
+    # Backups should exist for all 3 updates before deletes.
+    backups_dir = cfg.memory_home / "private" / "backups"
+    backup_files_before_del = list(backups_dir.glob("*.md"))
+    assert len(backup_files_before_del) == 3
+
+    c_deleted = writer.write_card(
+        "office",
+        "delete",
+        card_id=cid,
+        base_version=c_updated["version"],
+        summary="human delete card",
+        evidence="workbench action",
+        bypass_ai_read_only=True,
+    )
+    assert c_deleted["status"] == "deleted"
+    assert c_deleted["recoverable"] is True
+
+    p_deleted = people.write_person(
+        "delete",
+        person_id=pid,
+        base_version=p_updated["version"],
+        summary="human delete person",
+        evidence="workbench action",
+        extra_writable_gate=False,
+        bypass_ai_read_only=True,
+    )
+    assert p_deleted["status"] == "deleted"
+    assert p_deleted["recoverable"] is True
+
+    d_deleted = digest.write_digest(
+        "delete",
+        digest_id=did,
+        base_version=d_updated["version"],
+        summary="human delete digest",
+        evidence="workbench action",
+        bypass_ai_read_only=True,
+    )
+    assert d_deleted["status"] == "deleted"
+    assert d_deleted["recoverable"] is True
+
+    trash_dir = cfg.memory_home / "private" / "trash"
+    assert len(list(backups_dir.glob("*.md"))) == 6
+    assert len(list(trash_dir.glob("*.md"))) == 3
+    assert len(list(trash_dir.glob("*.meta.json"))) == 3
+
+
+def test_bypass_ai_read_only_still_enforces_invariants(tmp_path: Path) -> None:
+    cfg = _make_all_read_only_hub_config(tmp_path)
+    index = ScanIndexBackend(cfg.memory_home)
+    writer = MemoryWriter(cfg, index, host_approval_verified=True)
+    people = PeopleStore(cfg, host_approval_verified=True)
+    digest = DigestStore(cfg, host_approval_verified=True)
+
+    # Seed one card in each store so version conflict checks have real targets.
+    c_res = writer.write_card(
+        "office",
+        "create",
+        layer="L0",
+        changes={"title": "Seed Card"},
+        summary="seed",
+        evidence="test",
+        bypass_ai_read_only=True,
+    )
+    p_res = people.write_person(
+        "create",
+        changes={"name": "Seed Person"},
+        summary="seed",
+        evidence="test",
+        bypass_ai_read_only=True,
+    )
+    d_res = digest.write_digest(
+        "create",
+        changes={"title": "Seed Digest"},
+        summary="seed",
+        evidence="test",
+        bypass_ai_read_only=True,
+    )
+
+    # 1. host_approval_verified=False still fails with APPROVAL_UNVERIFIED.
+    unverified_writer = MemoryWriter(cfg, index, host_approval_verified=False)
+    unverified_people = PeopleStore(cfg, host_approval_verified=False)
+    unverified_digest = DigestStore(cfg, host_approval_verified=False)
+
+    with pytest.raises(MemDockError) as exc_u1:
+        unverified_writer.write_card(
+            "office",
+            "create",
+            layer="L0",
+            changes={"title": "Unverified"},
+            summary="s",
+            evidence="e",
+            bypass_ai_read_only=True,
+        )
+    assert exc_u1.value.code == ErrorCode.APPROVAL_UNVERIFIED.value
+
+    with pytest.raises(MemDockError) as exc_u2:
+        unverified_people.write_person(
+            "create",
+            changes={"name": "Unverified"},
+            summary="s",
+            evidence="e",
+            bypass_ai_read_only=True,
+        )
+    assert exc_u2.value.code == ErrorCode.APPROVAL_UNVERIFIED.value
+
+    with pytest.raises(MemDockError) as exc_u3:
+        unverified_digest.write_digest(
+            "create",
+            changes={"title": "Unverified"},
+            summary="s",
+            evidence="e",
+            bypass_ai_read_only=True,
+        )
+    assert exc_u3.value.code == ErrorCode.APPROVAL_UNVERIFIED.value
+
+    # 2. Bad base_version still fails with VERSION_CONFLICT.
+    with pytest.raises(MemDockError) as exc_v1:
+        writer.write_card(
+            "office",
+            "update",
+            card_id=c_res["id"],
+            base_version="sha256:0000000000000000",
+            changes={"title": "Conflict"},
+            summary="s",
+            evidence="e",
+            bypass_ai_read_only=True,
+        )
+    assert exc_v1.value.code == ErrorCode.VERSION_CONFLICT.value
+
+    with pytest.raises(MemDockError) as exc_v2:
+        people.write_person(
+            "update",
+            person_id=p_res["id"],
+            base_version="sha256:0000000000000000",
+            changes={"name": "Conflict"},
+            summary="s",
+            evidence="e",
+            bypass_ai_read_only=True,
+        )
+    assert exc_v2.value.code == ErrorCode.VERSION_CONFLICT.value
+
+    with pytest.raises(MemDockError) as exc_v3:
+        digest.write_digest(
+            "update",
+            digest_id=d_res["id"],
+            base_version="sha256:0000000000000000",
+            changes={"title": "Conflict"},
+            summary="s",
+            evidence="e",
+            bypass_ai_read_only=True,
+        )
+    assert exc_v3.value.code == ErrorCode.VERSION_CONFLICT.value
+
+    # 3. Synthetic secret still fails with SECRET_DETECTED and zero secret echo.
+    fake_secret = "ghp_" + "A1" * 18
+    with pytest.raises(MemDockError) as exc_s1:
+        writer.write_card(
+            "office",
+            "create",
+            layer="L0",
+            changes={"title": "Secret Card", "body": f"token={fake_secret}"},
+            summary="s",
+            evidence="e",
+            bypass_ai_read_only=True,
+        )
+    assert exc_s1.value.code == ErrorCode.SECRET_DETECTED.value
+    assert fake_secret not in exc_s1.value.message
+    assert fake_secret not in str(exc_s1.value.to_dict())
+
+    with pytest.raises(MemDockError) as exc_s2:
+        people.write_person(
+            "create",
+            changes={"name": "Secret Person", "body": f"token={fake_secret}"},
+            summary="s",
+            evidence="e",
+            bypass_ai_read_only=True,
+        )
+    assert exc_s2.value.code == ErrorCode.SECRET_DETECTED.value
+    assert fake_secret not in exc_s2.value.message
+
+    with pytest.raises(MemDockError) as exc_s3:
+        digest.write_digest(
+            "create",
+            changes={"title": "Secret Digest", "body": f"token={fake_secret}"},
+            summary="s",
+            evidence="e",
+            bypass_ai_read_only=True,
+        )
+    assert exc_s3.value.code == ErrorCode.SECRET_DETECTED.value
+    assert fake_secret not in exc_s3.value.message
+
+    # 4. Protected system fields still rejected.
+    with pytest.raises(MemDockError) as exc_f1:
+        writer.write_card(
+            "office",
+            "create",
+            layer="L0",
+            changes={"title": "Bad Field", "id": "m_override"},
+            summary="s",
+            evidence="e",
+            bypass_ai_read_only=True,
+        )
+    assert exc_f1.value.code == ErrorCode.INVALID_ARGUMENT.value
+
+    with pytest.raises(MemDockError) as exc_f2:
+        people.write_person(
+            "create",
+            changes={"name": "Bad Field", "id": "p_override"},
+            summary="s",
+            evidence="e",
+            bypass_ai_read_only=True,
+        )
+    assert exc_f2.value.code == ErrorCode.INVALID_ARGUMENT.value
+
+    with pytest.raises(MemDockError) as exc_f3:
+        digest.write_digest(
+            "create",
+            changes={"title": "Bad Field", "id": "d_override"},
+            summary="s",
+            evidence="e",
+            bypass_ai_read_only=True,
+        )
+    assert exc_f3.value.code == ErrorCode.INVALID_ARGUMENT.value
+
+    # 5. FROZEN sentinel still blocks all 3 stores with FROZEN.
+    write_frozen_sentinel(cfg.memory_home, "test_freeze")
+    with pytest.raises(MemDockError) as exc_z1:
+        writer.write_card(
+            "office",
+            "create",
+            layer="L0",
+            changes={"title": "Frozen"},
+            summary="s",
+            evidence="e",
+            bypass_ai_read_only=True,
+        )
+    assert exc_z1.value.code == ErrorCode.FROZEN.value
+
+    with pytest.raises(MemDockError) as exc_z2:
+        people.write_person(
+            "create",
+            changes={"name": "Frozen"},
+            summary="s",
+            evidence="e",
+            bypass_ai_read_only=True,
+        )
+    assert exc_z2.value.code == ErrorCode.FROZEN.value
+
+    with pytest.raises(MemDockError) as exc_z3:
+        digest.write_digest(
+            "create",
+            changes={"title": "Frozen"},
+            summary="s",
+            evidence="e",
+            bypass_ai_read_only=True,
+        )
+    assert exc_z3.value.code == ErrorCode.FROZEN.value
+
+    # 6. FileLock and external guards are still enforced when bypass_ai_read_only=True.
+    (cfg.memory_home / "private" / "locks" / "FROZEN").unlink()
+    locked_writer = MemoryWriter(
+        cfg, index, host_approval_verified=True, lock_timeout_seconds=0.05
+    )
+    space_lock = cfg.memory_home / "private" / "locks" / "space_office.lock"
+    with FileLock(space_lock):
+        with pytest.raises(MemDockError) as exc_lock:
+            locked_writer.write_card(
+                "office",
+                "create",
+                layer="L0",
+                changes={"title": "Lock Contention"},
+                summary="s",
+                evidence="e",
+                bypass_ai_read_only=True,
+            )
+        assert exc_lock.value.code == ErrorCode.LOCK_TIMEOUT.value
+
+    guard_script = tmp_path / "reject_guard.py"
+    guard_script.write_text("import sys\nsys.exit(3)\n", encoding="utf-8", newline="\n")
+    guard_cfg = _make_all_read_only_hub_config(
+        tmp_path / "guarded",
+        guard_command=(sys.executable, str(guard_script)),
+    )
+    guard_writer = MemoryWriter(
+        guard_cfg,
+        ScanIndexBackend(guard_cfg.memory_home),
+        host_approval_verified=True,
+    )
+    with pytest.raises(MemDockError) as exc_guard:
+        guard_writer.write_card(
+            "office",
+            "create",
+            layer="L0",
+            changes={"title": "Guard Rejected"},
+            summary="s",
+            evidence="e",
+            bypass_ai_read_only=True,
+        )
+    assert exc_guard.value.code == ErrorCode.GUARD_FAILED.value

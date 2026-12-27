@@ -1194,6 +1194,7 @@ class PeopleStore:
         summary: str = "",
         evidence: str = "",
         extra_writable_gate: bool = True,
+        bypass_ai_read_only: bool = False,
     ) -> dict[str, Any]:
         """Create, update, or soft-delete a person card under lock, secret scan, and backup."""
         if action not in _VALID_ACTIONS:
@@ -1204,7 +1205,9 @@ class PeopleStore:
         summary_clean = _require_non_empty_str(summary, "summary")
         evidence_clean = _require_non_empty_str(evidence, "evidence")
 
-        if not extra_writable_gate or not self.config.is_people_writable():
+        if not bypass_ai_read_only and (
+            not extra_writable_gate or not self.config.is_people_writable()
+        ):
             raise MemDockError(
                 ErrorCode.READ_ONLY,
                 "Writes are disabled for people store.",

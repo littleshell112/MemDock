@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
+import sys
 
 import pytest
 
@@ -27,6 +28,8 @@ from memdock.config import (
     canonical_path,
     load_config,
 )
+from memdock.errors import ErrorCode, MemDockError
+from memdock.guards import run_external_guard
 from memdock.presets import PRESETS, get_preset
 
 
@@ -117,6 +120,7 @@ def _make_binding(
     *,
     read_only: bool = True,
     hub_clients: tuple[str, ...] = (),
+    guard_command: tuple[str, ...] | None = None,
 ) -> SpaceBinding:
     return SpaceBinding(
         workspace=canonical_path(ws),
@@ -132,7 +136,7 @@ def _make_binding(
         hub_allowed_spaces=None,
         hub_exclude_spaces=(),
         allowed_extra_fields=(),
-        guard_command=None,
+        guard_command=guard_command,
         guard_timeout_seconds=10,
     )
 
@@ -510,3 +514,135 @@ def test_inspect_binding_write_policy_non_file_and_missing_clients(tmp_path: Pat
         "write_policy": None,
         "config_rel_path": ".mcp.json",
     }
+
+
+def test_external_guard_diagnostics_redacted_and_isolated_from_mcp(
+    tmp_path: Path,
+) -> None:
+    default_err = MemDockError(ErrorCode.INVALID_ARGUMENT, "bad input")
+    assert default_err.local_diagnostics is None
+    assert default_err.to_dict() == {
+        "error": {"code": "INVALID_ARGUMENT", "message": "bad input"}
+    }
+
+    explicit_err = MemDockError(
+        ErrorCode.GUARD_FAILED,
+        "safe message",
+        local_diagnostics="local detail",
+    )
+    assert explicit_err.local_diagnostics == "local detail"
+    assert explicit_err.to_dict() == {
+        "error": {"code": "GUARD_FAILED", "message": "safe message"}
+    }
+
+    ws = tmp_path / "ws_guard"
+    space_root = tmp_path / "space_guard"
+    (space_root / "L0_Active").mkdir(parents=True)
+    ws.mkdir()
+    card_path = space_root / "L0_Active" / "m_001.md"
+    card_path.write_text("# card\n", encoding="utf-8")
+
+    fake_token = "ghp_" + "A1" * 18
+    guard_script = tmp_path / "guard_diag.py"
+    guard_script.write_text(
+        (
+            "import sys\n"
+            "sys.stderr.reconfigure(encoding='utf-8')\n"
+            "token = 'ghp_' + 'A1' * 18\n"
+            "sys.stderr.write('\\n')\n"
+            "sys.stderr.write(f'[ERROR] 待办事项超出上限，包含令牌 {token}\\n')\n"
+            "sys.stderr.write('[ERROR] 第二行诊断信息\\n')\n"
+            "sys.stderr.write('[ERROR] 第三行诊断信息\\n')\n"
+            "sys.stderr.write('[ERROR] 第四行不应保留\\n')\n"
+            "sys.exit(2)\n"
+        ),
+        encoding="utf-8",
+        newline="\n",
+    )
+
+    binding = _make_binding(
+        ws,
+        "office",
+        "workbuddy",
+        read_only=False,
+        guard_command=(sys.executable, str(guard_script)),
+    )
+    with pytest.raises(MemDockError) as exc_info:
+        run_external_guard(binding, space_root, card_path, "update")
+
+    exc = exc_info.value
+    assert exc.code == ErrorCode.GUARD_FAILED.value
+    assert exc.message == "External guard rejected the update operation (exit code 2)."
+    assert "待办事项超出上限" not in exc.message
+    assert fake_token not in exc.message
+    assert exc.to_dict() == {
+        "error": {
+            "code": "GUARD_FAILED",
+            "message": "External guard rejected the update operation (exit code 2).",
+        }
+    }
+    assert "local_diagnostics" not in exc.to_dict()["error"]
+
+    assert exc.local_diagnostics is not None
+    assert "待办事项超出上限" in exc.local_diagnostics
+    assert "[REDACTED_SECRET]" in exc.local_diagnostics
+    assert fake_token not in exc.local_diagnostics
+    assert "第四行不应保留" not in exc.local_diagnostics
+    assert len(exc.local_diagnostics.splitlines()) == 3
+    assert len(exc.local_diagnostics) <= 300
+
+    # Long stderr exceeding 300 chars is truncated cleanly to <= 300 chars.
+    long_script = tmp_path / "guard_long.py"
+    long_script.write_text(
+        (
+            "import sys\n"
+            "sys.stderr.reconfigure(encoding='utf-8')\n"
+            "sys.stderr.write('[ERROR] ' + '详' * 400 + '\\n')\n"
+            "sys.exit(4)\n"
+        ),
+        encoding="utf-8",
+        newline="\n",
+    )
+    long_binding = _make_binding(
+        ws,
+        "office",
+        "workbuddy",
+        read_only=False,
+        guard_command=(sys.executable, str(long_script)),
+    )
+    with pytest.raises(MemDockError) as long_exc:
+        run_external_guard(long_binding, space_root, card_path, "create")
+    assert long_exc.value.local_diagnostics is not None
+    assert len(long_exc.value.local_diagnostics) <= 300
+
+
+def test_external_guard_empty_stderr_sets_local_diagnostics_none(
+    tmp_path: Path,
+) -> None:
+    ws = tmp_path / "ws_guard_empty"
+    space_root = tmp_path / "space_guard_empty"
+    (space_root / "L0_Active").mkdir(parents=True)
+    ws.mkdir()
+    card_path = space_root / "L0_Active" / "m_001.md"
+    card_path.write_text("# card\n", encoding="utf-8")
+
+    empty_script = tmp_path / "guard_empty.py"
+    empty_script.write_text(
+        "import sys\nsys.stderr.write('   \\n\\t\\n')\nsys.exit(1)\n",
+        encoding="utf-8",
+        newline="\n",
+    )
+    binding = _make_binding(
+        ws,
+        "office",
+        "workbuddy",
+        read_only=False,
+        guard_command=(sys.executable, str(empty_script)),
+    )
+    with pytest.raises(MemDockError) as exc_info:
+        run_external_guard(binding, space_root, card_path, "delete")
+
+    exc = exc_info.value
+    assert exc.code == ErrorCode.GUARD_FAILED.value
+    assert exc.message == "External guard rejected the delete operation (exit code 1)."
+    assert exc.local_diagnostics is None

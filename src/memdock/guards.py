@@ -8,9 +8,27 @@ import subprocess
 from memdock.cards import L1_VALID_VALIDITY, load_card, scan_space_cards
 from memdock.config import SpaceBinding
 from memdock.errors import ErrorCode, MemDockError
+from memdock.secret_scan import redact_text
 from memdock.security import assert_within_root
 
 _UTF8_BOM = b"\xef\xbb\xbf"
+_MAX_LOCAL_DIAGNOSTICS_LINES = 3
+_MAX_LOCAL_DIAGNOSTICS_CHARS = 300
+_REDACTED_PLACEHOLDER = "[REDACTED_SECRET]"
+
+
+def _extract_local_diagnostics(stderr: str | None) -> str | None:
+    """Return up to 3 redacted, bounded non-empty diagnostic lines from stderr."""
+    if not stderr:
+        return None
+    redacted = redact_text(stderr, placeholder=_REDACTED_PLACEHOLDER)
+    lines = [line.strip() for line in redacted.splitlines() if line.strip()]
+    if not lines:
+        return None
+    joined = "\n".join(lines[:_MAX_LOCAL_DIAGNOSTICS_LINES])
+    if len(joined) > _MAX_LOCAL_DIAGNOSTICS_CHARS:
+        return joined[: _MAX_LOCAL_DIAGNOSTICS_CHARS - 3] + "..."
+    return joined
 
 
 def run_core_guard(
@@ -147,4 +165,5 @@ def run_external_guard(
         raise MemDockError(
             ErrorCode.GUARD_FAILED,
             f"External guard rejected the {action} operation (exit code {result.returncode}).",
+            local_diagnostics=_extract_local_diagnostics(result.stderr),
         )

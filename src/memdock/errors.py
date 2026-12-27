@@ -26,9 +26,16 @@ class ErrorCode(str, Enum):
 class MemDockError(Exception):
     """Structured error carrying a canonical code and safe user-facing message."""
 
-    def __init__(self, code: ErrorCode | str, message: str) -> None:
+    def __init__(
+        self,
+        code: ErrorCode | str,
+        message: str,
+        *,
+        local_diagnostics: str | None = None,
+    ) -> None:
         self.code: str = code.value if isinstance(code, ErrorCode) else str(code)
         self.message: str = message
+        self.local_diagnostics: str | None = local_diagnostics
         super().__init__(f"{self.code}: {self.message}")
 
     def to_dict(self) -> dict[str, Any]:

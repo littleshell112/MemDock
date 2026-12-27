@@ -884,3 +884,208 @@ def test_launcher_startup_error_inside_lock_avoids_self_deadlock(
     assert elapsed < 1.0, f"Startup error took {elapsed:.2f}s (possible FileLock self-deadlock)"
     assert not state_path.exists()
     _wait_for_no_workbench_threads()
+
+
+def test_static_assets_packaged_utf8_no_bom_and_offline_csp() -> None:
+    import importlib.resources
+    import re
+
+    static_root = importlib.resources.files("memdock.workbench.static")
+    assets: dict[str, str] = {}
+    for name in ("index.html", "styles.css", "app.js"):
+        raw = static_root.joinpath(name).read_bytes()
+        assert raw, f"Static asset {name} must not be empty"
+        assert not raw.startswith(b"\xef\xbb\xbf"), f"Unexpected UTF-8 BOM in {name}"
+        assets[name] = raw.decode("utf-8")
+
+    forbidden_cdn_patterns = (
+        "https://cdn.",
+        "http://cdn.",
+        "unpkg.com",
+        "jsdelivr.net",
+        "fonts.googleapis.com",
+        "fonts.gstatic.com",
+        "cdnjs.cloudflare.com",
+        "@import url(http",
+        "@import url(\"http",
+        "@import url('http",
+    )
+    for name, text in assets.items():
+        lowered = text.lower()
+        for pat in forbidden_cdn_patterns:
+            assert pat not in lowered, f"External CDN reference {pat!r} found in {name}"
+
+    html = assets["index.html"]
+    assert '<link rel="stylesheet" href="/static/styles.css">' in html
+    assert '<script type="module" src="/static/app.js"></script>' in html
+    assert "<style" not in html.lower(), "Inline <style> violates strict CSP"
+    assert not re.search(r"\bon[a-z]+\s*=", html, re.IGNORECASE), (
+        "Inline event handler attribute found in index.html"
+    )
+    assert not re.search(r"\bstyle\s*=", html, re.IGNORECASE), (
+        "Inline style attribute found in index.html"
+    )
+    scripts = re.findall(
+        r"<script\b([^>]*)>(.*?)</script>", html, flags=re.IGNORECASE | re.DOTALL
+    )
+    assert len(scripts) == 1, f"Expected exactly 1 external script tag, got {len(scripts)}"
+    assert 'src="/static/app.js"' in scripts[0][0]
+    assert scripts[0][1].strip() == "", "Inline script body violates strict CSP"
+
+    js = assets["app.js"]
+    assert not re.search(r"\beval\s*\(", js), "eval() violates strict CSP"
+    assert "new Function" not in js, "new Function() violates strict CSP"
+    assert not re.search(r'\sstyle\s*=\s*["\']', js, re.IGNORECASE), (
+        "Inline style attribute template found in app.js"
+    )
+    assert not re.search(r'\son(?:click|change|input|submit|load|error)\s*=\s*["\']', js, re.IGNORECASE), (
+        "Inline event handler attribute template found in app.js"
+    )
+    for required_token in (
+        "sessionStorage",
+        "memdock_token",
+        "history.replaceState",
+        "X-MemDock-Token",
+        "pagehide",
+        "keepalive",
+        "/api/heartbeat",
+        "/api/tab-close",
+        "/api/shutdown",
+        "/api/dashboard",
+        "/api/ops/unlock",
+        "/api/ops/unfreeze",
+        "/api/ops/write-catalog",
+        "/api/spaces/",
+        "/api/people",
+        "/api/digests",
+        "/api/profile",
+        "/api/settings",
+        "/api/setup/office-default",
+        "/api/setup/snippets",
+        "/api/setup/shortcut",
+        "/api/trash",
+        "/api/trash/restore",
+        "/api/backups",
+        "/api/backups/restore",
+        "VERSION_CONFLICT",
+        "SECRET_DETECTED",
+        "GUARD_FAILED",
+        "missing_write_policy_bindings",
+        "http:",
+        "https:",
+        "mailto:",
+        "<private>",
+        "private",
+    ):
+        assert required_token in js, f"Missing expected contract token {required_token!r} in app.js"
+
+
+def test_static_routes_mime_csp_and_traversal_blocked(tmp_path: Path) -> None:
+    expected_csp = (
+        "default-src 'self'; script-src 'self'; style-src 'self'; "
+        "img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+    )
+    server = WorkbenchServer(tmp_path, auto_shutdown=False)
+    server.start_in_background()
+    try:
+        for req_path, expected_mime in (
+            ("/", "text/html; charset=utf-8"),
+            ("/static/styles.css", "text/css; charset=utf-8"),
+            ("/static/app.js", "text/javascript; charset=utf-8"),
+        ):
+            conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
+            try:
+                conn.request("GET", req_path)
+                resp = conn.getresponse()
+                body = resp.read()
+                assert resp.status == 200, f"{req_path} returned {resp.status}"
+                assert resp.headers.get("Content-Type") == expected_mime
+                assert resp.headers.get("Content-Security-Policy") == expected_csp
+                assert resp.headers.get("X-Content-Type-Options") == "nosniff"
+                assert resp.headers.get("Cache-Control") == "no-store"
+                assert body and not body.startswith(b"\xef\xbb\xbf")
+                body.decode("utf-8")
+            finally:
+                conn.close()
+
+        for bad_path in (
+            "/static/../secret",
+            "/static/%2e%2e/server.py",
+            "/static/__init__.py",
+            "/static/unknown.js",
+        ):
+            conn = http.client.HTTPConnection("127.0.0.1", server.port, timeout=5)
+            try:
+                conn.request("GET", bad_path)
+                resp = conn.getresponse()
+                resp.read()
+                assert resp.status in (400, 404), f"{bad_path} returned {resp.status}"
+            finally:
+                conn.close()
+    finally:
+        server.shutdown()
+    _wait_for_no_workbench_threads()
+
+
+def test_static_app_js_syntax_and_markdown_xss_guard() -> None:
+    import importlib.resources
+    import shutil
+    import subprocess
+
+    node_bin = shutil.which("node")
+    if node_bin is None:
+        pytest.skip("node executable not available")
+
+    app_js_path = Path(
+        str(importlib.resources.files("memdock.workbench.static").joinpath("app.js"))
+    )
+    app_js_bytes = app_js_path.read_bytes()
+    proc = subprocess.run(
+        [node_bin, "--input-type=module", "--check"],
+        input=app_js_bytes,
+        capture_output=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr.decode("utf-8", errors="replace")
+
+    # Behavioral check of safe Markdown renderer against XSS, unsafe schemes,
+    # wikilinks, and collapsed <private> blocks (including unclosed tags).
+    module_url = app_js_path.resolve().as_uri()
+    harness = f"""
+import assert from "node:assert/strict";
+import {{ renderSafeMarkdown }} from {module_url!r};
+
+const sample = [
+  "# Title <script>alert(1)</script>",
+  "<img src=x onerror=alert(1)>",
+  "[bad](javascript:alert(1)) [data](data:text/html,<script>1</script>)",
+  "[ok](https://example.com) [mail](mailto:demo@example.com)",
+  "See [[m_abcd1234]] and [[p_deadbeef|Alice]].",
+  "<private>",
+  "top secret <script>boom()</script> [evil](javascript:boom())",
+  "</private>",
+  "<private>unclosed secret",
+].join("\\n");
+
+const out = renderSafeMarkdown(sample);
+assert.ok(!out.includes("<script>"), "raw <script> leaked");
+assert.ok(!out.includes("<img "), "raw <img> leaked");
+assert.ok(!out.includes("javascript:"), "javascript: href leaked");
+assert.ok(!out.includes("data:text/html"), "data: href leaked");
+assert.ok(out.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
+assert.ok(out.includes('href="https://example.com/"'));
+assert.ok(out.includes('rel="noopener noreferrer"'));
+assert.ok(out.includes('href="mailto:demo@example.com"'));
+assert.ok(out.includes('data-wikilink-kind="card" data-wikilink-id="m_abcd1234"'));
+assert.ok(out.includes('data-wikilink-kind="person" data-wikilink-id="p_deadbeef"'));
+assert.ok(out.includes('<details class="private-block">'));
+assert.ok(!out.includes('<details class="private-block" open'));
+assert.ok(out.includes("unclosed secret"));
+"""
+    xss_proc = subprocess.run(
+        [node_bin, "--input-type=module", "-e", harness],
+        capture_output=True,
+        check=False,
+    )
+    assert xss_proc.returncode == 0, xss_proc.stderr.decode("utf-8", errors="replace")
+

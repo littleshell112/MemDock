@@ -16,8 +16,17 @@ _SPACE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 DEFAULT_MEMORY_HOME: Path = Path.home() / ".memdock"
 VALID_STORAGE_MODES: frozenset[str] = frozenset({"external", "in_repo"})
 VALID_CLIENTS: frozenset[str] = frozenset(
-    {"antigravity", "codex", "claude-desktop", "claude-code", "cursor", "generic"}
+    {
+        "antigravity",
+        "codex",
+        "workbuddy",
+        "claude-desktop",
+        "claude-code",
+        "cursor",
+        "generic",
+    }
 )
+TIER1_CLIENTS: tuple[str, ...] = ("workbuddy", "antigravity", "codex")
 VALID_PEOPLE_ACCESS: frozenset[str] = frozenset({"none", "read_only", "read_write"})
 RESERVED_NEW_SPACE_IDS: frozenset[str] = frozenset(
     {"private", "people", "digest", "profile"}

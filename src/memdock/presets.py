@@ -105,6 +105,22 @@ _PRESET_LIST: tuple[SpacePreset, ...] = (
             "涉及行情或财务数据时务必严格标注 business_fact_as_of，且严禁将个人投资判断外泄到共享文档或对外内容。"
         ),
     ),
+    SpacePreset(
+        name="office-daily",
+        description="Lightweight daily office memory for work notes, follow-ups, and personal decisions.",
+        allowed_extra_fields=("topic", "owner", "review_due", "source"),
+        default_l0_guard=False,
+        guidance_en=(
+            "Keep active workstreams and pending follow-ups in L0, durable office decisions and recurring context in L1, "
+            "and detailed meeting notes or reference material in L2. Use topic, owner, review_due, and source when helpful, "
+            "and keep personal judgments marked visibility='private' out of shared deliverables."
+        ),
+        guidance_zh=(
+            "在 L0 跟踪近期推进事项与待跟进项，在 L1 沉淀长期有效的办公共识与个人判断，"
+            "在 L2 存放会议纪要或参考资料。可按需使用 topic、owner、review_due、source 字段；"
+            "默认 visibility='private' 的个人判断未经用户明确批准严禁写入共享文档或对外交付物。"
+        ),
+    ),
 )
 
 PRESETS: dict[str, SpacePreset] = {preset.name: preset for preset in _PRESET_LIST}

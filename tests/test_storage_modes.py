@@ -84,7 +84,15 @@ def test_v13_config_backward_compat(tmp_path: Path) -> None:
     assert binding.preset == "general"
     assert binding.client == "antigravity"
     assert "external" in VALID_STORAGE_MODES and "in_repo" in VALID_STORAGE_MODES
-    assert {"antigravity", "codex", "claude-desktop", "claude-code", "cursor", "generic"} == VALID_CLIENTS
+    assert {
+        "antigravity",
+        "codex",
+        "workbuddy",
+        "claude-desktop",
+        "claude-code",
+        "cursor",
+        "generic",
+    } == VALID_CLIENTS
     assert cfg.resolve_space_root("legacy_space") == canonical_path(
         memory_home / "spaces" / "legacy_space"
     )

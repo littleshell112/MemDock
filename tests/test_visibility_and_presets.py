@@ -284,10 +284,16 @@ def test_mem_read_returns_visibility_and_anti_leak_notice(tmp_path: Path) -> Non
 
 
 def test_presets_catalog_and_unknown_error() -> None:
-    expected_names = {"general", "work-projects", "personal-life", "investing"}
+    expected_names = {
+        "general",
+        "work-projects",
+        "personal-life",
+        "investing",
+        "office-daily",
+    }
     assert set(PRESETS.keys()) == expected_names
     listed = list_presets()
-    assert len(listed) == 4
+    assert len(listed) == 5
     assert all(isinstance(p, SpacePreset) for p in listed)
     assert {p.name for p in listed} == expected_names
 

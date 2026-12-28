@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "memdock"
 version = "0.5.2"
-description = "Local-first Markdown memory and context overlay for AI agents over MCP"
+description = "Local-first Markdown memory shared across AI coding & office agents — zero Git pollution, fail-closed secret scanning, and an on-demand local Web Workbench"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]

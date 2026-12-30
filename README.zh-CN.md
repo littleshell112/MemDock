@@ -336,3 +336,9 @@ uv run pytest -v
 ## 开源协议
 
 基于 [Apache License, Version 2.0](https://github.com/littleshell112/MemDock/blob/main/LICENSE) 发布。
+
+## 相关开源项目
+
+- [**enterprise-agent-skills**](https://github.com/littleshell112/enterprise-agent-skills) — 面向国内政企售前、招投标与项目交付的 14 个开箱即用 Agent Skills（覆盖防废标审查、政企方案、标准 Word 自动排版与目录、PPT 策划、测试验收报告等）。
+- [**workbuddy-auto-checkin**](https://github.com/littleshell112/workbuddy-auto-checkin) — WorkBuddy 每日积分自动签到工具（Windows），基于本地命名管道 IPC 双向认证，免抓包不碰 Token、纯 Python 标准库零依赖。
+
